@@ -2,13 +2,27 @@ import { auth } from "../utils/firebase";
 
 /**
  * Request AI-powered movie recommendations from the secure backend.
- * Automatically attaches the user's Firebase ID token for authentication.
+ * Supports structured mood combinations, decade preferences, plot twist selectors, and genre constraints.
  *
- * @param {string} query - User search prompt
- * @param {string} language - User language preference
- * @returns {Promise<{movienames: string[], movieResults: Array, recommendations: Array}>}
+ * @param {Object|string} params - Search configuration or raw query string
+ * @param {string} [legacyLang="en"] - Fallback language if first argument is string
+ * @returns {Promise<{movienames: string[], recommendations: Array, movieResults: Array}>}
  */
-export async function getAiMovieRecommendations(query, language = "en") {
+export async function getAiMovieRecommendations(params, legacyLang = "en") {
+  let query = "";
+  let moods = [];
+  let filters = {};
+  let language = legacyLang;
+
+  if (typeof params === "string") {
+    query = params;
+  } else if (params && typeof params === "object") {
+    query = params.query || "";
+    moods = params.moods || [];
+    filters = params.filters || {};
+    language = params.language || "en";
+  }
+
   const currentUser = auth.currentUser;
   let idToken = "";
 
@@ -26,7 +40,12 @@ export async function getAiMovieRecommendations(query, language = "en") {
       "Content-Type": "application/json",
       ...(idToken ? { Authorization: `Bearer ${idToken}` } : {}),
     },
-    body: JSON.stringify({ query, language }),
+    body: JSON.stringify({
+      query,
+      moods,
+      filters,
+      language,
+    }),
   });
 
   const data = await response.json();

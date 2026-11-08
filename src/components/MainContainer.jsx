@@ -9,12 +9,12 @@ const MainContainer = () => {
   if (!movies || movies.length === 0) return null;
 
   const mainMovie = movies[0];
-  const { original_title, overview, id } = mainMovie;
+  const { original_title, overview, id, backdrop_path } = mainMovie;
 
   return (
     <div className="relative pt-[25%] md:pt-0 bg-black overflow-hidden">
       <VideoTitle title={original_title} overview={overview} movieId={id} />
-      <VideoBackground movieId={id} />
+      <VideoBackground movieId={id} backdropPath={backdrop_path} />
     </div>
   );
 };
