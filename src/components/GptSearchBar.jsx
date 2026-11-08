@@ -1,71 +1,132 @@
-import React, { useRef } from "react";
+import React, { useRef, useState } from "react";
 import lang from "../utils/languageConstants";
 import { useDispatch, useSelector } from "react-redux";
-import genAI from "../utils/gemini";
-import { API_OPTIONS } from "../utils/constants";
+import { API_OPTIONS, TMDB_BASE_URL } from "../utils/constants";
 import { addGptMovieResult } from "../utils/gptSlice";
+import { getAiMovieRecommendations } from "../services/aiService";
 
 const GptSearchBar = () => {
   const dispatch = useDispatch();
-  const langkey = useSelector((Store) => Store.config.lang);
+  const langkey = useSelector((store) => store.config.lang) || "en";
   const searchText = useRef(null);
 
-  const searchMovieTmbd = async (movie) => {
-    const data = await fetch(
-      "https://api.themoviedb.org/3/search/movie?query=" +
-        movie +
-        "&include_adult=false&language=en-US&page=1",
-      API_OPTIONS
-    );
-    const json = await data.json();
-    return json.results;
+  const [isLoading, setIsLoading] = useState(false);
+  const [errorMessage, setErrorMessage] = useState(null);
+
+  // Client-side TMDB fallback if server doesn't proxy TMDB
+  const searchMovieTmdbFallback = async (movieName) => {
+    try {
+      const response = await fetch(
+        `${TMDB_BASE_URL}/search/movie?query=${encodeURIComponent(
+          movieName.trim()
+        )}&include_adult=false&language=en-US&page=1`,
+        API_OPTIONS
+      );
+      if (!response.ok) return [];
+      const json = await response.json();
+      return json.results || [];
+    } catch {
+      return [];
+    }
   };
 
   const handleGptSearchClick = async () => {
-    const gptQuery =
-      "Act as a Movie Recommendation system and suggest some movies from the Query :" +
-      searchText.current.value +
-      ". only give me names of 5 movies, comma separated like the example result given ahead. Example Result: They call him OG, Fantastic Four, Materialists, Salaar, Spider-Man.";
-
-    const model = genAI.getGenerativeModel({ model: "gemini-2.0-flash" });
-
-    const result = await model.generateContent(gptQuery);
-
-    if (!result.response.text()) {
-      // error handling
+    const query = searchText.current?.value?.trim();
+    if (!query) {
+      setErrorMessage("Please enter a genre, vibe, or plot description.");
       return;
     }
 
-    const getMovies = result.response.text().split(",");
+    setIsLoading(true);
+    setErrorMessage(null);
 
-    const promiseArray = getMovies.map((movie) => searchMovieTmbd(movie));
+    try {
+      // Call secure backend route
+      const aiData = await getAiMovieRecommendations(query, langkey);
 
-    const tmdbResults = await Promise.all(promiseArray);
+      const movienames = aiData.movienames || [];
+      let movieResults = aiData.movieResults || [];
 
-    dispatch(
-      addGptMovieResult({ movienames: getMovies, movieResults: tmdbResults })
-    );
+      // If server didn't resolve TMDB results directly, resolve via client fallback
+      if (!movieResults.length && movienames.length) {
+        const promises = movienames.map((movie) => searchMovieTmdbFallback(movie));
+        movieResults = await Promise.all(promises);
+      }
+
+      dispatch(
+        addGptMovieResult({
+          movienames,
+          movieResults,
+        })
+      );
+    } catch (error) {
+      console.error("[AI-SEARCH] Request failed:", error);
+      setErrorMessage(
+        error.message || "Failed to generate recommendations. Please try again."
+      );
+    } finally {
+      setIsLoading(false);
+    }
   };
 
+  const labels = lang[langkey] || lang.en;
+
   return (
-    <div className="pt-[45%] md:pt-[8%] flex justify-center">
+    <div className="pt-[35%] md:pt-[10%] flex flex-col items-center px-4">
       <form
-        className="w-full md:w-1/2 bg-black grid grid-cols-12"
-        onSubmit={(e) => e.preventDefault()}
+        className="w-full md:w-3/4 lg:w-1/2 bg-black/80 backdrop-blur-md rounded-xl p-2 border border-gray-700/60 shadow-2xl flex flex-col sm:flex-row gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          handleGptSearchClick();
+        }}
       >
         <input
           ref={searchText}
           type="text"
-          className="p-4 m-4 col-span-9 "
-          placeholder={lang[langkey].gptSearchPlaceHolder}
+          disabled={isLoading}
+          className="p-3 md:p-4 flex-grow bg-neutral-900 text-white rounded-lg border border-gray-700 focus:outline-none focus:border-red-600 transition text-sm md:text-base placeholder-gray-400"
+          placeholder={labels.gptSearchPlaceHolder}
         />
         <button
-          className="col-span-3 m-4 py-2 px-4 bg-red-700 text-white rounded-lg "
-          onClick={handleGptSearchClick}
+          type="submit"
+          disabled={isLoading}
+          className="py-3 px-6 bg-red-600 hover:bg-red-700 disabled:bg-red-800 disabled:cursor-not-allowed text-white font-semibold rounded-lg transition whitespace-nowrap flex items-center justify-center gap-2"
         >
-          {lang[langkey].search}
+          {isLoading ? (
+            <>
+              <svg
+                className="animate-spin h-5 w-5 text-white"
+                xmlns="http://www.w3.org/2000/svg"
+                fill="none"
+                viewBox="0 0 24 24"
+              >
+                <circle
+                  className="opacity-25"
+                  cx="12"
+                  cy="12"
+                  r="10"
+                  stroke="currentColor"
+                  strokeWidth="4"
+                ></circle>
+                <path
+                  className="opacity-75"
+                  fill="currentColor"
+                  d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"
+                ></path>
+              </svg>
+              <span>Searching AI...</span>
+            </>
+          ) : (
+            labels.search
+          )}
         </button>
       </form>
+
+      {errorMessage && (
+        <div className="mt-3 p-3 bg-red-950/80 border border-red-700 text-red-200 text-sm rounded-lg max-w-lg text-center backdrop-blur">
+          {errorMessage}
+        </div>
+      )}
     </div>
   );
 };

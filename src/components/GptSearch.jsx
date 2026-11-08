@@ -5,19 +5,20 @@ import { LOGIN_BACKGROUND } from "../utils/constants";
 
 const GptSearch = () => {
   return (
-    <>
-      <div className=" -z-10 fixed">
+    <div className="relative min-h-screen w-full">
+      <div className="fixed inset-0 -z-10">
         <img
-          className="h-screen w-screen object-cover"
+          className="h-full w-full object-cover"
           src={LOGIN_BACKGROUND}
           alt="background"
         />
+        <div className="absolute inset-0 bg-black/75" />
       </div>
-      <div className="">
+      <div className="relative z-10 pb-16">
         <GptSearchBar />
         <GptMovieSuggestions />
       </div>
-    </>
+    </div>
   );
 };
 

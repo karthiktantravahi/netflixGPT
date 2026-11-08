@@ -8,8 +8,8 @@
     "source": "dataconnect"
   },
   "hosting": {
-    "public": "build",
+    "public": "dist",
     "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
-    "rewrites": [{ "source": "**", "destination": "/public/index.html" }]
+    "rewrites": [{ "source": "**", "destination": "/index.html" }]
   }
 }

@@ -4,13 +4,30 @@ import { checkValidData } from "../utils/validate";
 import {
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
+  updateProfile,
 } from "firebase/auth";
 import { auth } from "../utils/firebase";
 import { useNavigate } from "react-router-dom";
-import { updateProfile } from "firebase/auth";
 import { useDispatch } from "react-redux";
 import { addUser } from "../utils/userSlice";
 import { LOGIN_BACKGROUND, USER_AVATAR } from "../utils/constants";
+
+function formatAuthError(errorCode) {
+  switch (errorCode) {
+    case "auth/invalid-credential":
+    case "auth/user-not-found":
+    case "auth/wrong-password":
+      return "Incorrect email or password. Please try again.";
+    case "auth/email-already-in-use":
+      return "This email is already in use. Please sign in instead.";
+    case "auth/weak-password":
+      return "Password is too weak. Please use at least 8 characters with a mix of symbols.";
+    case "auth/too-many-requests":
+      return "Access temporarily disabled due to many failed attempts. Please try again later.";
+    default:
+      return "Authentication failed. Please verify your details and try again.";
+  }
+}
 
 const Login = () => {
   const dispatch = useDispatch();
@@ -18,6 +35,7 @@ const Login = () => {
 
   const [isSignInForm, setIsSignInForm] = useState(true);
   const [errorMessage, setErrorMessage] = useState(null);
+  const [isLoading, setIsLoading] = useState(false);
 
   const name = useRef(null);
   const email = useRef(null);
@@ -25,84 +43,78 @@ const Login = () => {
 
   const toggleSigninForm = () => {
     setIsSignInForm(!isSignInForm);
+    setErrorMessage(null);
   };
-  const handleButtonClick = () => {
-    const message = checkValidData(email.current.value, password.current.value);
+
+  const handleButtonClick = async () => {
+    const emailVal = email.current?.value || "";
+    const passwordVal = password.current?.value || "";
+    const nameVal = name.current?.value || "";
+
+    const message = checkValidData(emailVal, passwordVal, nameVal, isSignInForm);
     setErrorMessage(message);
     if (message) return;
+
+    setIsLoading(true);
+
     if (!isSignInForm) {
-      //signup logic
-      createUserWithEmailAndPassword(
-        auth,
-        email.current.value,
-        password.current.value
-      )
-        .then((userCredential) => {
-          // Signed up
-          const user = userCredential.user;
-          updateProfile(user, {
-            displayName: name.current.value,
-            photoURL: USER_AVATAR,
+      // Sign up logic
+      try {
+        const userCredential = await createUserWithEmailAndPassword(
+          auth,
+          emailVal,
+          passwordVal
+        );
+        const user = userCredential.user;
+
+        await updateProfile(user, {
+          displayName: nameVal || "Netflix Explorer",
+          photoURL: USER_AVATAR,
+        });
+
+        const currentUser = auth.currentUser || user;
+        dispatch(
+          addUser({
+            uid: currentUser.uid,
+            email: currentUser.email,
+            displayName: currentUser.displayName,
+            photoURL: currentUser.photoURL,
           })
-            .then(() => {
-              const { uid, email, displayName, photoURL } = auth.currentUser;
-              dispatch(
-                addUser({
-                  uid: uid,
-                  email: email,
-                  displayName: displayName,
-                  photoURL: photoURL,
-                })
-              );
+        );
 
-              navigate("/browse");
-            })
-            .catch((error) => {
-              setErrorMessage(error.message);
-            });
-        })
-        .catch((error) => {
-          const errorCode = error.code;
-          const errorMessage = error.message;
-          setErrorMessage(errorCode + " " + errorMessage);
-        });
+        navigate("/browse");
+      } catch (error) {
+        setErrorMessage(formatAuthError(error.code));
+      } finally {
+        setIsLoading(false);
+      }
     } else {
-      //sign in logic
-
-      signInWithEmailAndPassword(
-        auth,
-        email.current.value,
-        password.current.value
-      )
-        .then((userCredential) => {
-          // Signed in
-          const user = userCredential.user;
-          console.log(user);
-          navigate("/browse");
-
-          // ...
-        })
-        .catch((error) => {
-          const errorCode = error.code;
-          const errorMessage = error.message;
-          setErrorMessage(errorCode + " " + errorMessage);
-        });
+      // Sign in logic
+      try {
+        await signInWithEmailAndPassword(auth, emailVal, passwordVal);
+        navigate("/browse");
+      } catch (error) {
+        setErrorMessage(formatAuthError(error.code));
+      } finally {
+        setIsLoading(false);
+      }
     }
   };
 
   return (
-    <div>
+    <div className="relative min-h-screen w-full bg-black">
       <Header />
-      <div className="absolute">
+      <div className="fixed inset-0 w-full h-full -z-10">
         <img
-          className="h-screen object-cover"
+          className="w-full h-full object-cover"
           src={LOGIN_BACKGROUND}
           alt="background"
         />
+        <div className="absolute inset-0 bg-black/60" />
       </div>
       <form
         onSubmit={(e) => e.preventDefault()}
-        className="w-full md:w-3/12  absolute  bg-black p-12 my-36 mx-auto right-0 left-0 text-white bg-opacity-80"
+        className="w-11/12 md:w-4/12 lg:w-3/12 absolute bg-black p-8 md:p-12 my-28 mx-auto right-0 left-0 text-white bg-opacity-80 rounded-lg shadow-2xl"
       >
         <h1 className="font-bold text-3xl py-4">
           {isSignInForm ? "Sign In" : "Sign Up"}
@@ -112,32 +124,38 @@ const Login = () => {
             ref={name}
             type="text"
             placeholder="Full Name"
-            className="p-2 my-4 w-full bg-gray-700"
+            className="p-3 my-3 w-full bg-gray-700/80 rounded border border-gray-600 focus:outline-none focus:border-red-600"
           />
         )}
         <input
           ref={email}
-          type="text"
+          type="email"
           placeholder="Email address"
-          className="p-2 my-4 w-full bg-gray-700"
+          className="p-3 my-3 w-full bg-gray-700/80 rounded border border-gray-600 focus:outline-none focus:border-red-600"
         />
         <input
           ref={password}
           type="password"
-          placeholder="password"
-          className="p-2 my-4 w-full bg-gray-700"
+          placeholder="Password"
+          className="p-3 my-3 w-full bg-gray-700/80 rounded border border-gray-600 focus:outline-none focus:border-red-600"
         />
-        <p className="text-red-700   text-lg">{errorMessage}</p>
+        {errorMessage && (
+          <p className="text-red-500 font-medium text-sm py-2">{errorMessage}</p>
+        )}
         <button
           onClick={handleButtonClick}
-          className="p-4 my-6 bg-red-700 w-full rounded-lg "
+          disabled={isLoading}
+          className="p-3 my-5 bg-red-600 hover:bg-red-700 disabled:bg-red-800 disabled:cursor-not-allowed font-semibold w-full rounded-md transition"
         >
-          {isSignInForm ? "Sign In" : "Sign Up"}
+          {isLoading ? "Please wait..." : isSignInForm ? "Sign In" : "Sign Up"}
         </button>
-        <p className="py-4" onClick={toggleSigninForm}>
+        <p
+          className="py-2 text-gray-400 hover:underline cursor-pointer text-sm"
+          onClick={toggleSigninForm}
+        >
           {isSignInForm
-            ? "New to Netflix? Sign up now"
-            : "Already have an account? Sign In"}
+            ? "New to Netflix? Sign up now."
+            : "Already have an account? Sign In now."}
         </p>
       </form>
     </div>

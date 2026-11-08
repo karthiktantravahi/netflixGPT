@@ -1,6 +1,12 @@
-import { GoogleGenerativeAI } from "@google/generative-ai";
-import { GEMINI_KEY } from "./constants";
+import { getAiMovieRecommendations } from "../services/aiService";
 
-const genAI = new GoogleGenerativeAI(GEMINI_KEY);
+/**
+ * Legacy compatibility wrapper:
+ * Direct client-side Gemini API calls have been moved to the secure backend server (/api/ai/search)
+ * to prevent exposing API keys in client-side bundles.
+ */
+export const searchAiMovies = getAiMovieRecommendations;
 
-export default genAI;
+export default {
+  searchAiMovies,
+};

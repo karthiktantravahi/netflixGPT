@@ -1,24 +1,47 @@
-// Import the functions you need from the SDKs you need
 import { initializeApp } from "firebase/app";
-import { getAnalytics } from "firebase/analytics";
+import { getAnalytics, isSupported } from "firebase/analytics";
 import { getAuth } from "firebase/auth";
+import { getFirestore } from "firebase/firestore";
 
-// TODO: Add SDKs for Firebase products that you want to use
-// https://firebase.google.com/docs/web/setup#available-libraries
-
-// Your web app's Firebase configuration
-// For Firebase JS SDK v7.20.0 and later, measurementId is optional
+// Read Firebase configuration from Vite environment variables with graceful fallbacks
 const firebaseConfig = {
-  apiKey: "AIzaSyA8JRvw-I85G3lTMqxmeWt5lBcjTRbyc4g",
-  authDomain: "netflix-gpt-53bb2.firebaseapp.com",
-  projectId: "netflix-gpt-53bb2",
-  storageBucket: "netflix-gpt-53bb2.firebasestorage.app",
-  messagingSenderId: "478693044101",
-  appId: "1:478693044101:web:08cfc03c39980b35501eec",
-  measurementId: "G-YDBW3STX92",
+  apiKey:
+    import.meta.env.VITE_FIREBASE_API_KEY ||
+    "AIzaSyA8JRvw-I85G3lTMqxmeWt5lBcjTRbyc4g",
+  authDomain:
+    import.meta.env.VITE_FIREBASE_AUTH_DOMAIN ||
+    "netflix-gpt-53bb2.firebaseapp.com",
+  projectId:
+    import.meta.env.VITE_FIREBASE_PROJECT_ID || "netflix-gpt-53bb2",
+  storageBucket:
+    import.meta.env.VITE_FIREBASE_STORAGE_BUCKET ||
+    "netflix-gpt-53bb2.firebasestorage.app",
+  messagingSenderId:
+    import.meta.env.VITE_FIREBASE_MESSAGING_SENDER_ID || "478693044101",
+  appId:
+    import.meta.env.VITE_FIREBASE_APP_ID ||
+    "1:478693044101:web:08cfc03c39980b35501eec",
+  measurementId:
+    import.meta.env.VITE_FIREBASE_MEASUREMENT_ID || "G-YDBW3STX92",
 };
 
-// Initialize Firebase
-const app = initializeApp(firebaseConfig);
-const analytics = getAnalytics(app);
-export const auth = getAuth();
+// Initialize Firebase App
+export const app = initializeApp(firebaseConfig);
+
+// Initialize Firebase Authentication
+export const auth = getAuth(app);
+
+// Initialize Cloud Firestore (prepared for watchlists, bookmarks, and user profiles)
+export const db = getFirestore(app);
+
+// Graceful analytics initialization (safe in test/SSR/unsupported environments)
+export let analytics = null;
+if (typeof window !== "undefined") {
+  isSupported().then((supported) => {
+    if (supported) {
+      analytics = getAnalytics(app);
+    }
+  });
+}
+
+export default app;

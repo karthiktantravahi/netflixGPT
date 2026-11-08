@@ -7,11 +7,13 @@ export const USER_AVATAR =
 export const LOGIN_BACKGROUND =
   "https://assets.nflxext.com/ffe/siteui/vlv3/9c363af5-4750-4f14-87d1-8125f5276db0/web/IN-en-20251027-TRIFECTA-perspective_b68b1528-3a10-4997-9f99-48ccbdb86626_large.jpg";
 
+export const TMDB_BASE_URL = "https://api.themoviedb.org/3";
+
 export const API_OPTIONS = {
   method: "GET",
   headers: {
     accept: "application/json",
-    Authorization: "Bearer " + process.env.REACT_APP_TMDB_KEY,
+    Authorization: "Bearer " + (import.meta.env.VITE_TMDB_KEY || ""),
   },
 };
 
@@ -23,5 +25,3 @@ export const SUPPORTED_LANGUAGES = [
   { identifier: "telugu", name: "Telugu" },
   { identifier: "japanese", name: "Japanese" },
 ];
-
-export const GEMINI_KEY = process.env.REACT_APP_GEMINI_KEY;
