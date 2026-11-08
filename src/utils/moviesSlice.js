@@ -8,6 +8,7 @@ const movieSlice = createSlice({
     topRatedMovies: null,
     upComingMovies: null,
     trailerVideo: null,
+    selectedMovieId: null,
   },
   reducers: {
     addNowPlayingMovies: (state, action) => {
@@ -25,6 +26,12 @@ const movieSlice = createSlice({
     addTrailerVideo: (state, action) => {
       state.trailerVideo = action.payload;
     },
+    setSelectedMovieId: (state, action) => {
+      state.selectedMovieId = action.payload;
+    },
+    clearSelectedMovieId: (state) => {
+      state.selectedMovieId = null;
+    },
   },
 });
 
@@ -34,6 +41,8 @@ export const {
   addTopRatedMovies,
   addTrailerVideo,
   addUpComingMovies,
+  setSelectedMovieId,
+  clearSelectedMovieId,
 } = movieSlice.actions;
 
 export default movieSlice.reducer;

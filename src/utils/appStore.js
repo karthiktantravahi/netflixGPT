@@ -3,6 +3,7 @@ import userReducer from "./userSlice";
 import moviesReducer from "./moviesSlice";
 import gptReducer from "./gptSlice";
 import configReducer from "./configslice";
+import userDataReducer from "./userDataSlice";
 
 const appstore = configureStore({
   reducer: {
@@ -10,6 +11,7 @@ const appstore = configureStore({
     movies: moviesReducer,
     gpt: gptReducer,
     config: configReducer,
+    userData: userDataReducer,
   },
 });
 

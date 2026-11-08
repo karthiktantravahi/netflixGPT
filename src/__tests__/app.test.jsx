@@ -1,16 +1,15 @@
 import { describe, it, expect, vi } from "vitest";
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { render, screen, waitFor } from "@testing-library/react";
 import App from "../App";
 
-// Mock Firebase Auth listener to prevent real network calls in tests
+// Mock Firebase Auth listener to simulate unauthenticated guest state
 vi.mock("firebase/auth", async () => {
   const actual = await vi.importActual("firebase/auth");
   return {
     ...actual,
     getAuth: vi.fn(() => ({})),
     onAuthStateChanged: vi.fn((auth, callback) => {
-      // Simulate unauthenticated guest state
       callback(null);
       return () => {};
     }),
@@ -18,19 +17,18 @@ vi.mock("firebase/auth", async () => {
 });
 
 describe("Application Root (<App />)", () => {
-  it("renders the Netflix login page by default for unauthenticated users", () => {
+  it("renders the Netflix login page by default for unauthenticated users", async () => {
     render(<App />);
 
-    // Netflix logo should be present
-    const logoImg = screen.getByAltText(/Netflix Logo/i);
-    expect(logoImg).toBeInTheDocument();
+    // Wait for lazy route resolution
+    await waitFor(() => {
+      expect(screen.getByRole("heading", { name: /^Sign In$/i })).toBeInTheDocument();
+    });
 
-    // Default form heading is 'Sign In'
-    const signInHeading = screen.getByRole("heading", { name: /^Sign In$/i });
-    expect(signInHeading).toBeInTheDocument();
-
-    // Sign in button is rendered
     const submitBtn = screen.getByRole("button", { name: /^Sign In$/i });
     expect(submitBtn).toBeInTheDocument();
+
+    const emailInput = screen.getByPlaceholderText(/Email address/i);
+    expect(emailInput).toBeInTheDocument();
   });
 });
