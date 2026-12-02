@@ -7,7 +7,15 @@ import {
   assertFails,
   assertSucceeds,
 } from "@firebase/rules-unit-testing";
-import { doc, getDoc, setDoc, updateDoc, deleteDoc, serverTimestamp } from "firebase/firestore";
+import {
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  serverTimestamp,
+  Timestamp,
+} from "firebase/firestore";
 
 const PROJECT_ID = "netflix-gpt-rules-test";
 const [EMULATOR_HOST, EMULATOR_PORT_STR] = (
@@ -153,6 +161,34 @@ describe.skipIf(!emulatorAvailable)(
           id: 123,
           title: "Mismatch",
           addedAt: serverTimestamp(),
+        })
+      );
+    });
+
+    it("prevents authenticated owner from modifying immutable createdAt field", async () => {
+      const userADb = testEnv.authenticatedContext("user-A").firestore();
+      const userDocRef = doc(userADb, "users", "user-A");
+
+      await assertSucceeds(
+        setDoc(userDocRef, {
+          uid: "user-A",
+          displayName: "Alice",
+          createdAt: serverTimestamp(),
+          preferences: { lang: "en", adultContent: false },
+        })
+      );
+
+      // Legitimate profile update without touching createdAt succeeds
+      await assertSucceeds(
+        updateDoc(userDocRef, {
+          displayName: "Alice Updated",
+        })
+      );
+
+      // Attempting to backdate or alter createdAt must fail even for the owner
+      await assertFails(
+        updateDoc(userDocRef, {
+          createdAt: Timestamp.fromMillis(1577836800000),
         })
       );
     });
