@@ -18,6 +18,28 @@ export const API_OPTIONS = {
 };
 
 export const IMG_CDN = "https://image.tmdb.org/t/p/w780";
+export const IMG_CARD_CDN = "https://image.tmdb.org/t/p/w342";
+
+export const MOOD_PILLS = [
+  { id: "mind-bending", label: "Mind-Bending", emoji: "🧠" },
+  { id: "dark-gritty", label: "Dark & Gritty", emoji: "🌑" },
+  { id: "thriller", label: "Heart-Pounding", emoji: "⚡" },
+  { id: "cozy", label: "Cozy & Nostalgic", emoji: "☕" },
+  { id: "tear-jerker", label: "Tear-Jerker", emoji: "💧" },
+  { id: "scifi-epic", label: "Sci-Fi Epic", emoji: "🚀" },
+  { id: "plot-twist", label: "Shocking Twist", emoji: "🌀" },
+  { id: "comedy", label: "Laugh-Out-Loud", emoji: "😂" },
+  { id: "surreal", label: "Surreal & Dreamy", emoji: "🌌" },
+  { id: "action", label: "Adrenaline Rush", emoji: "🔥" },
+];
+
+export const PROMPT_PRESETS = [
+  "Mind-bending movies that will make me question reality",
+  "Movies similar to Interstellar but with darker storytelling",
+  "Underrated psychological thrillers with high suspense",
+  "Movies with shocking endings you won't see coming",
+  "Comfort movies for a rainy evening at home",
+];
 
 export const SUPPORTED_LANGUAGES = [
   { identifier: "en", name: "English" },

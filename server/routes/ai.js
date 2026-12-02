@@ -1,8 +1,23 @@
 import { Router } from "express";
 import { GoogleGenerativeAI } from "@google/generative-ai";
 import { verifyFirebaseToken } from "../middleware/auth.js";
+import { createRateLimiter } from "../middleware/security.js";
 
 const router = Router();
+
+const TMDB_TIMEOUT_MS = Number(process.env.TMDB_TIMEOUT_MS) || 8000;
+const AI_RATE_LIMIT_WINDOW_MS =
+  Number(process.env.AI_RATE_LIMIT_WINDOW_MS) || 60_000;
+const AI_RATE_LIMIT_MAX = Number(process.env.AI_RATE_LIMIT_MAX) || 20;
+
+export const aiRateLimiter = createRateLimiter({
+  windowMs: AI_RATE_LIMIT_WINDOW_MS,
+  maxRequests: AI_RATE_LIMIT_MAX,
+  keyGenerator: (req) =>
+    req.user?.uid ? `uid:${req.user.uid}` : `ip:${req.ip || "unknown"}`,
+  message:
+    "AI discovery rate limit exceeded. Please wait a moment before requesting more recommendations.",
+});
 
 function getGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY || process.env.VITE_GEMINI_KEY;
@@ -11,7 +26,7 @@ function getGeminiClient() {
 }
 
 /**
- * Searches TMDB for a verified movie with fuzzy tolerance and release year matching.
+ * Searches TMDB for a verified movie with timeout, fuzzy tolerance, and release year matching.
  */
 async function verifyAndFetchTmdbMovie(rec, tmdbKey) {
   if (!tmdbKey) {
@@ -45,6 +60,7 @@ async function verifyAndFetchTmdbMovie(rec, tmdbKey) {
         accept: "application/json",
         Authorization: `Bearer ${tmdbKey}`,
       },
+      signal: AbortSignal.timeout(TMDB_TIMEOUT_MS),
     });
 
     const data = response.ok ? await response.json() : null;
@@ -58,6 +74,7 @@ async function verifyAndFetchTmdbMovie(rec, tmdbKey) {
           accept: "application/json",
           Authorization: `Bearer ${tmdbKey}`,
         },
+        signal: AbortSignal.timeout(TMDB_TIMEOUT_MS),
       });
       if (fallbackRes.ok) {
         const fallbackData = await fallbackRes.json();
@@ -70,7 +87,8 @@ async function verifyAndFetchTmdbMovie(rec, tmdbKey) {
         id: movie.id,
         title: movie.title || rec.title,
         original_title: movie.original_title,
-        release_date: movie.release_date || (rec.year ? `${rec.year}-01-01` : ""),
+        release_date:
+          movie.release_date || (rec.year ? `${rec.year}-01-01` : ""),
         overview: movie.overview || rec.reason,
         poster_path: movie.poster_path,
         backdrop_path: movie.backdrop_path,
@@ -127,17 +145,97 @@ export function validateRecommendations(rawArray) {
     .map((item) => ({
       title: String(item.title || "").trim(),
       year: item.year ? String(item.year).trim().slice(0, 4) : "",
-      reason: String(item.reason || "Recommended based on your discovery query.").trim(),
+      reason: String(
+        item.reason || "Recommended based on your discovery query."
+      ).trim(),
       moodTags: Array.isArray(item.moodTags)
         ? item.moodTags.map((t) => String(t).trim()).filter(Boolean)
         : [],
       genre: String(item.genre || "Film").trim(),
       matchExplanation: String(
-        item.matchExplanation || item.reason || "Matches your selected cinematic mood."
+        item.matchExplanation ||
+          item.reason ||
+          "Matches your selected cinematic mood."
       ).trim(),
     }))
     .filter((item) => item.title.length > 0)
     .slice(0, 6);
+}
+
+/**
+ * Validates incoming AI search request payload bounds to prevent prompt-stuffing & abuse.
+ */
+export function validateSearchRequestBody(body = {}) {
+  const {
+    query = "",
+    moods = [],
+    filters = {},
+    userContext = null,
+    refinement = "",
+    language = "en",
+  } = body || {};
+
+  if (typeof query !== "string") {
+    return { error: "Search query must be a string." };
+  }
+  const trimmedQuery = query.trim();
+  if (trimmedQuery.length > 400) {
+    return { error: "Search query must be 400 characters or fewer." };
+  }
+
+  if (typeof refinement !== "string" || refinement.trim().length > 200) {
+    return { error: "Refinement directive must be a string up to 200 characters." };
+  }
+
+  if (!Array.isArray(moods) || moods.length > 10) {
+    return { error: "Moods must be an array of at most 10 items." };
+  }
+
+  if (typeof language !== "string" || language.trim().length > 20) {
+    return { error: "Language preference must be a valid short identifier." };
+  }
+
+  if (
+    filters &&
+    typeof filters === "object" &&
+    Array.isArray(filters.excludeGenres) &&
+    filters.excludeGenres.length > 15
+  ) {
+    return { error: "Excluded genres cannot exceed 15 items." };
+  }
+
+  const hasQuery = trimmedQuery.length >= 2;
+  const hasMoods = moods.length > 0;
+  const hasUserContext =
+    userContext &&
+    typeof userContext === "object" &&
+    ((Array.isArray(userContext.favoriteGenres) &&
+      userContext.favoriteGenres.length > 0) ||
+      (Array.isArray(userContext.preferredMoods) &&
+        userContext.preferredMoods.length > 0) ||
+      (Array.isArray(userContext.likedTitles) &&
+        userContext.likedTitles.length > 0));
+
+  if (!hasQuery && !hasMoods && !hasUserContext) {
+    return {
+      error:
+        "Please enter a search prompt, select a mood, or configure profile preferences.",
+    };
+  }
+
+  return {
+    valid: true,
+    sanitized: {
+      query: trimmedQuery,
+      moods: moods.map((m) => String(m).trim().slice(0, 50)).filter(Boolean),
+      filters: filters && typeof filters === "object" ? filters : {},
+      userContext:
+        userContext && typeof userContext === "object" ? userContext : null,
+      refinement: refinement.trim(),
+      language: language.trim() || "en",
+      hasUserContext: Boolean(hasUserContext),
+    },
+  };
 }
 
 /**
@@ -153,7 +251,9 @@ export function buildDiscoveryPrompt({
   language = "en",
 }) {
   const promptParts = [];
-  promptParts.push("Act as a world-class cinema curation engine and film critic.");
+  promptParts.push(
+    "Act as a world-class cinema curation engine and film critic."
+  );
 
   if (query && query.trim().length > 0) {
     promptParts.push(`User's Core Request: "${query.trim()}".`);
@@ -163,23 +263,41 @@ export function buildDiscoveryPrompt({
     promptParts.push(`Target Moods/Atmosphere: ${moods.join(", ")}.`);
   }
 
-  if (refinement && typeof refinement === "string" && refinement.trim().length > 0) {
-    promptParts.push(`Refinement Directive: Adjust selections specifically for: "${refinement.trim()}".`);
+  if (
+    refinement &&
+    typeof refinement === "string" &&
+    refinement.trim().length > 0
+  ) {
+    promptParts.push(
+      `Refinement Directive: Adjust selections specifically for: "${refinement.trim()}".`
+    );
   }
 
-  // Personalization context derived from user's saved profile & history
   if (userContext && typeof userContext === "object") {
-    if (Array.isArray(userContext.favoriteGenres) && userContext.favoriteGenres.length > 0) {
+    if (
+      Array.isArray(userContext.favoriteGenres) &&
+      userContext.favoriteGenres.length > 0
+    ) {
       promptParts.push(
-        `User's Favorite Genres (prioritize subtly when fitting): ${userContext.favoriteGenres.join(", ")}.`
+        `User's Favorite Genres (prioritize subtly when fitting): ${userContext.favoriteGenres
+          .slice(0, 10)
+          .join(", ")}.`
       );
     }
-    if (Array.isArray(userContext.preferredMoods) && userContext.preferredMoods.length > 0) {
+    if (
+      Array.isArray(userContext.preferredMoods) &&
+      userContext.preferredMoods.length > 0
+    ) {
       promptParts.push(
-        `User's Usual Preferred Moods: ${userContext.preferredMoods.join(", ")}.`
+        `User's Usual Preferred Moods: ${userContext.preferredMoods
+          .slice(0, 10)
+          .join(", ")}.`
       );
     }
-    if (Array.isArray(userContext.likedTitles) && userContext.likedTitles.length > 0) {
+    if (
+      Array.isArray(userContext.likedTitles) &&
+      userContext.likedTitles.length > 0
+    ) {
       promptParts.push(
         `Movies the user already loves (use as a taste signal, do NOT recommend these exact movies again): ${userContext.likedTitles
           .slice(0, 8)
@@ -205,9 +323,11 @@ export function buildDiscoveryPrompt({
   const excluded = Array.from(
     new Set([
       ...(Array.isArray(filters.excludeGenres) ? filters.excludeGenres : []),
-      ...(Array.isArray(userContext?.excludeGenres) ? userContext.excludeGenres : []),
+      ...(Array.isArray(userContext?.excludeGenres)
+        ? userContext.excludeGenres
+        : []),
     ])
-  );
+  ).slice(0, 15);
   if (excluded.length > 0) {
     promptParts.push(
       `Do NOT recommend movies belonging to these genres: ${excluded.join(", ")}.`
@@ -236,33 +356,27 @@ Do not wrap in backticks or markdown if possible. Return ONLY a valid JSON array
 
 /**
  * POST /api/ai/search
- * Enhanced with user preferences, taste signals, refinement directives & structured schema.
+ * Protected by Firebase Token Verification and authenticated UID/IP rate limiting.
  */
-router.post("/search", verifyFirebaseToken, async (req, res) => {
+router.post("/search", verifyFirebaseToken, aiRateLimiter, async (req, res) => {
   try {
-    const {
-      query = "",
-      moods = [],
-      filters = {},
-      userContext = null,
-      refinement = "",
-      language = "en",
-    } = req.body || {};
-
-    const hasQuery = typeof query === "string" && query.trim().length >= 2;
-    const hasMoods = Array.isArray(moods) && moods.length > 0;
-    const hasUserContext =
-      userContext &&
-      ((Array.isArray(userContext.favoriteGenres) && userContext.favoriteGenres.length > 0) ||
-        (Array.isArray(userContext.preferredMoods) && userContext.preferredMoods.length > 0) ||
-        (Array.isArray(userContext.likedTitles) && userContext.likedTitles.length > 0));
-
-    if (!hasQuery && !hasMoods && !hasUserContext) {
+    const validation = validateSearchRequestBody(req.body);
+    if (!validation.valid) {
       return res.status(400).json({
         error: "Validation Error",
-        message: "Please enter a search prompt, select a mood, or configure profile preferences.",
+        message: validation.error,
       });
     }
+
+    const {
+      query,
+      moods,
+      filters,
+      userContext,
+      refinement,
+      language,
+      hasUserContext,
+    } = validation.sanitized;
 
     const genAI = getGeminiClient();
     if (!genAI) {
@@ -315,18 +429,20 @@ router.post("/search", verifyFirebaseToken, async (req, res) => {
     const movienames = validatedRecs.map((r) => r.title);
 
     const tmdbKey = process.env.TMDB_API_KEY || process.env.VITE_TMDB_KEY;
-    const verifiedPromises = validatedRecs.map((rec) => verifyAndFetchTmdbMovie(rec, tmdbKey));
+    const verifiedPromises = validatedRecs.map((rec) =>
+      verifyAndFetchTmdbMovie(rec, tmdbKey)
+    );
     const recommendations = await Promise.all(verifiedPromises);
 
     const movieResults = recommendations.map((m) => (m.id ? [m] : []));
 
     return res.status(200).json({
       success: true,
-      query: typeof query === "string" ? query.trim() : "",
+      query,
       moods,
       filters,
       refinement,
-      personalized: Boolean(hasUserContext),
+      personalized: hasUserContext,
       movienames,
       recommendations,
       movieResults,
@@ -335,7 +451,10 @@ router.post("/search", verifyFirebaseToken, async (req, res) => {
     console.error("[AI/DISCOVERY] Search error:", error);
     return res.status(500).json({
       error: "AI Discovery Error",
-      message: error.message || "Failed to generate cinema recommendations.",
+      message:
+        process.env.NODE_ENV === "production"
+          ? "Unable to generate cinema recommendations right now. Please try again."
+          : error.message || "Failed to generate cinema recommendations.",
     });
   }
 });

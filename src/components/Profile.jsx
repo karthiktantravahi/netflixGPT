@@ -1,8 +1,7 @@
-import React, { useState } from "react";
+import React, { useState, Suspense, lazy } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import Header from "./Header";
-import MovieDetailsModal from "./MovieDetailsModal";
 import { useAuth } from "../context/AuthContext";
 import {
   updateUserPreferences,
@@ -24,12 +23,14 @@ import { changeLanguage } from "../utils/configslice";
 import { useToast } from "../context/ToastContext";
 import {
   USER_AVATAR,
-  IMG_CDN,
+  IMG_CARD_CDN,
   DISCOVERY_GENRE_OPTIONS,
   SUPPORTED_LANGUAGES,
   DEFAULT_USER_PREFERENCES,
+  MOOD_PILLS,
 } from "../utils/constants";
-import { MOOD_PILLS } from "./GptSearchBar";
+
+const MovieDetailsModal = lazy(() => import("./MovieDetailsModal"));
 import {
   Heart,
   Bookmark,
@@ -51,6 +52,7 @@ const Profile = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { user, signOutUser } = useAuth();
+  const selectedMovieId = useSelector((state) => state.movies?.selectedMovieId);
   const {
     watchlist,
     favorites,
@@ -178,7 +180,11 @@ const Profile = () => {
   return (
     <div className="min-h-screen bg-neutral-950 text-white pb-24 selection:bg-red-600">
       <Header />
-      <MovieDetailsModal />
+      {selectedMovieId && (
+        <Suspense fallback={null}>
+          <MovieDetailsModal />
+        </Suspense>
+      )}
 
       <div className="pt-24 sm:pt-28 max-w-6xl mx-auto px-4 sm:px-8 space-y-8">
         {/* Profile Header Banner */}
@@ -475,8 +481,10 @@ const Profile = () => {
                 >
                   {movie.poster_path ? (
                     <img
-                      src={`${IMG_CDN}${movie.poster_path}`}
+                      src={`${IMG_CARD_CDN}${movie.poster_path}`}
                       alt={movie.title}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-44 object-cover"
                     />
                   ) : (
@@ -552,8 +560,10 @@ const Profile = () => {
                   </button>
                   {movie.poster_path ? (
                     <img
-                      src={`${IMG_CDN}${movie.poster_path}`}
+                      src={`${IMG_CARD_CDN}${movie.poster_path}`}
                       alt={movie.title}
+                      loading="lazy"
+                      decoding="async"
                       className="w-full h-44 object-cover"
                     />
                   ) : (

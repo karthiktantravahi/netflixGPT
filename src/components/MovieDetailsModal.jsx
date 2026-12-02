@@ -2,7 +2,7 @@ import React, { useEffect, useState, useCallback, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { clearSelectedMovieId, setSelectedMovieId } from "../utils/moviesSlice";
 import { addToWatchHistoryState, setSyncError } from "../utils/userDataSlice";
-import { API_OPTIONS, TMDB_BASE_URL, IMG_CDN } from "../utils/constants";
+import { API_OPTIONS, TMDB_BASE_URL, IMG_CDN, IMG_CARD_CDN } from "../utils/constants";
 import {
   addToWatchlist,
   removeFromWatchlist,
@@ -445,10 +445,11 @@ const MovieDetailsModal = () => {
                       >
                         {similar.poster_path ? (
                           <img
-                            src={`${IMG_CDN}${similar.poster_path}`}
+                            src={`${IMG_CARD_CDN}${similar.poster_path}`}
                             alt={similar.title}
                             className="w-full h-36 object-cover"
                             loading="lazy"
+                            decoding="async"
                           />
                         ) : (
                           <div className="w-full h-36 flex items-center justify-center p-2 text-center text-xs text-gray-400 bg-neutral-800">

@@ -10,6 +10,8 @@ export default [
       "build/**",
       "node_modules/**",
       "src/dataconnect-generated/**",
+      "playwright-report/**",
+      "test-results/**",
     ],
   },
   js.configs.recommended,

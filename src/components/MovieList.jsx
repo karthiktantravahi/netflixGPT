@@ -1,9 +1,9 @@
-import React, { useRef } from "react";
+import React, { memo, useRef } from "react";
 import MovieCard from "./MovieCard";
 import { ChevronLeft, ChevronRight, Loader2 } from "lucide-react";
 import usePaginatedMovies from "../hooks/usePaginatedMovies";
 
-const MovieList = ({ title, movies, category = null }) => {
+const MovieList = memo(({ title, movies, category = null }) => {
   const safeMovies = Array.isArray(movies) ? movies : [];
   const scrollContainerRef = useRef(null);
   const { fetchNextPage, isFetchingMore } = usePaginatedMovies();
@@ -102,6 +102,8 @@ const MovieList = ({ title, movies, category = null }) => {
       </div>
     </div>
   );
-};
+});
+
+MovieList.displayName = "MovieList";
 
 export default MovieList;

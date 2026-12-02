@@ -14,8 +14,6 @@ import { clearUserDataState, setSyncError, setSyncOwner } from "../utils/userDat
 import { clearAiSearch, setGptSearchView } from "../utils/gptSlice";
 import { clearSelectedMovieId } from "../utils/moviesSlice";
 import { USER_AVATAR } from "../utils/constants";
-import { createUserDocument } from "../services/firestoreService";
-import { useSyncUserData } from "../hooks/useSyncUserData";
 
 const AuthContext = createContext(null);
 
@@ -26,9 +24,6 @@ export const AuthProvider = ({ children }) => {
   const [isAuthLoading, setIsAuthLoading] = useState(true);
   const [sessionError, setSessionError] = useState(null);
   const previousUidRef = useRef(null);
-
-  // Sync Firestore user collections & preferences once per authenticated session
-  useSyncUserData();
 
   const clearSessionState = useCallback(() => {
     dispatch(clearUserDataState());
@@ -98,6 +93,9 @@ export const AuthProvider = ({ children }) => {
         dispatch(addUser(userData));
 
         try {
+          const { createUserDocument } = await import(
+            "../services/firestoreService"
+          );
           await createUserDocument(firebaseUser, {
             displayName: userData.displayName,
             photoURL: userData.photoURL,

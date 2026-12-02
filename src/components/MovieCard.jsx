@@ -1,10 +1,10 @@
-import React from "react";
+import React, { memo } from "react";
 import { useDispatch } from "react-redux";
 import { setSelectedMovieId } from "../utils/moviesSlice";
-import { IMG_CDN } from "../utils/constants";
+import { IMG_CARD_CDN } from "../utils/constants";
 import { Play, Star } from "lucide-react";
 
-const MovieCard = ({ movie, posterPath }) => {
+const MovieCard = memo(({ movie, posterPath }) => {
   const dispatch = useDispatch();
 
   const path = movie?.poster_path || posterPath;
@@ -39,9 +39,10 @@ const MovieCard = ({ movie, posterPath }) => {
       <div className="relative rounded-lg overflow-hidden bg-neutral-900 border border-neutral-800 shadow-md group-hover:border-red-600/80 group-hover:shadow-[0_0_15px_rgba(229,9,20,0.4)] transition">
         {path ? (
           <img
-            src={`${IMG_CDN}${path}`}
+            src={`${IMG_CARD_CDN}${path}`}
             alt={title}
             loading="lazy"
+            decoding="async"
             className="w-full h-48 sm:h-60 md:h-72 object-cover"
           />
         ) : (
@@ -70,6 +71,8 @@ const MovieCard = ({ movie, posterPath }) => {
       </div>
     </div>
   );
-};
+});
+
+MovieCard.displayName = "MovieCard";
 
 export default MovieCard;

@@ -1,7 +1,9 @@
 import { auth } from "../utils/firebase";
 
+const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || "").replace(/\/$/, "");
+
 async function postAiSearchRequest(payload, idToken) {
-  const response = await fetch("/api/ai/search", {
+  const response = await fetch(`${API_BASE_URL}/api/ai/search`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

@@ -13,7 +13,7 @@ import {
   serverTimestamp,
   onSnapshot,
 } from "firebase/firestore";
-import { db } from "../utils/firebase";
+import { db } from "../utils/firestoreDb";
 import { DEFAULT_USER_PREFERENCES } from "../utils/constants";
 
 const TRANSIENT_FIRESTORE_CODES = new Set([

@@ -7,7 +7,7 @@ on:
     branches: [main]
 
 jobs:
-  build-and-test:
+  lint-test-build:
     runs-on: ubuntu-latest
 
     steps:
@@ -23,7 +23,10 @@ jobs:
       - name: Install Dependencies
         run: npm ci
 
-      - name: Run Vitest Test Suite
+      - name: Run ESLint
+        run: npm run lint
+
+      - name: Run Vitest Unit & Integration Suite
         run: npm run test
 
       - name: Verify Production Build
@@ -31,3 +34,57 @@ jobs:
         env:
           VITE_FIREBASE_API_KEY: "mock_key_for_ci_build"
           VITE_TMDB_KEY: "mock_tmdb_key_for_ci_build"
+
+  firestore-emulator-rules:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+
+      - name: Set up Java 21 (Required for Firestore Emulator)
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Run Firestore Security Rules Tests in Emulator
+        run: npx -y firebase-tools emulators:exec --only firestore --project netflix-gpt-rules-test "npm run test:rules"
+
+  playwright-e2e:
+    runs-on: ubuntu-latest
+    needs: lint-test-build
+
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+
+      - name: Install Dependencies
+        run: npm ci
+
+      - name: Install Playwright Chromium
+        run: npx playwright install chromium
+
+      - name: Build Production Bundle
+        run: npm run build
+        env:
+          VITE_FIREBASE_API_KEY: "mock_key_for_ci_build"
+          VITE_TMDB_KEY: "mock_tmdb_key_for_ci_build"
+
+      - name: Run Playwright E2E Tests
+        run: npm run test:e2e

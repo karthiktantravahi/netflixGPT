@@ -1,7 +1,9 @@
-import React from "react";
+import React, { Suspense, lazy } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import LoadingScreen from "./LoadingScreen";
+
+const UserDataSynchronizer = lazy(() => import("./UserDataSynchronizer"));
 
 const ProtectedRoute = ({ children }) => {
   const { user, isAuthLoading } = useAuth();
@@ -16,7 +18,14 @@ const ProtectedRoute = ({ children }) => {
     return <Navigate to="/" state={{ from: location }} replace />;
   }
 
-  return children;
+  return (
+    <>
+      <Suspense fallback={null}>
+        <UserDataSynchronizer />
+      </Suspense>
+      {children}
+    </>
+  );
 };
 
 export default ProtectedRoute;

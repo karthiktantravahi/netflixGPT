@@ -1,13 +1,12 @@
-import React, { useState, useMemo } from "react";
+import React, { useState, useMemo, Suspense, lazy } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import { Link } from "react-router-dom";
 import Header from "./Header";
-import MovieDetailsModal from "./MovieDetailsModal";
 import { removeFromWatchlist } from "../services/firestoreService";
 import { removeFromWatchlistState, setSyncError } from "../utils/userDataSlice";
 import { setSelectedMovieId } from "../utils/moviesSlice";
 import { useToast } from "../context/ToastContext";
-import { IMG_CDN, TMDB_GENRES } from "../utils/constants";
+import { IMG_CARD_CDN, TMDB_GENRES } from "../utils/constants";
 import {
   Trash2,
   Star,
@@ -19,9 +18,12 @@ import {
   RotateCcw,
 } from "lucide-react";
 
+const MovieDetailsModal = lazy(() => import("./MovieDetailsModal"));
+
 const MyList = () => {
   const dispatch = useDispatch();
   const user = useSelector((state) => state.user);
+  const selectedMovieId = useSelector((state) => state.movies?.selectedMovieId);
   const { watchlist, isWatchlistLoaded } = useSelector(
     (state) => state.userData
   );
@@ -105,7 +107,11 @@ const MyList = () => {
   return (
     <div className="min-h-screen bg-neutral-950 text-white pb-24 selection:bg-red-600">
       <Header />
-      <MovieDetailsModal />
+      {selectedMovieId && (
+        <Suspense fallback={null}>
+          <MovieDetailsModal />
+        </Suspense>
+      )}
 
       <div className="pt-24 sm:pt-28 max-w-7xl mx-auto px-4 sm:px-8">
         {/* Header Controls */}
@@ -219,9 +225,10 @@ const MyList = () => {
               >
                 {movie.poster_path ? (
                   <img
-                    src={`${IMG_CDN}${movie.poster_path}`}
+                    src={`${IMG_CARD_CDN}${movie.poster_path}`}
                     alt={movie.title}
                     loading="lazy"
+                    decoding="async"
                     className="w-full aspect-[2/3] object-cover"
                   />
                 ) : (

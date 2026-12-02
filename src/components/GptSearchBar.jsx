@@ -11,6 +11,7 @@ import {
   clearAiSearch,
 } from "../utils/gptSlice";
 import { useAiDiscovery } from "../hooks/useAiDiscovery";
+import { MOOD_PILLS, PROMPT_PRESETS } from "../utils/constants";
 import {
   Sparkles,
   Search,
@@ -22,26 +23,7 @@ import {
   Wand2,
 } from "lucide-react";
 
-export const MOOD_PILLS = [
-  { id: "mind-bending", label: "Mind-Bending", emoji: "🧠" },
-  { id: "dark-gritty", label: "Dark & Gritty", emoji: "🌑" },
-  { id: "thriller", label: "Heart-Pounding", emoji: "⚡" },
-  { id: "cozy", label: "Cozy & Nostalgic", emoji: "☕" },
-  { id: "tear-jerker", label: "Tear-Jerker", emoji: "💧" },
-  { id: "scifi-epic", label: "Sci-Fi Epic", emoji: "🚀" },
-  { id: "plot-twist", label: "Shocking Twist", emoji: "🌀" },
-  { id: "comedy", label: "Laugh-Out-Loud", emoji: "😂" },
-  { id: "surreal", label: "Surreal & Dreamy", emoji: "🌌" },
-  { id: "action", label: "Adrenaline Rush", emoji: "🔥" },
-];
-
-export const PROMPT_PRESETS = [
-  "Mind-bending movies that will make me question reality",
-  "Movies similar to Interstellar but with darker storytelling",
-  "Underrated psychological thrillers with high suspense",
-  "Movies with shocking endings you won't see coming",
-  "Comfort movies for a rainy evening at home",
-];
+export { MOOD_PILLS, PROMPT_PRESETS };
 
 const GENRE_OPTIONS = [
   "Horror",

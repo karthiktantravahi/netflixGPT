@@ -1,0 +1,17 @@
+node_modules
+dist
+build
+.git
+.github
+.env
+.env.*
+!.env.example
+playwright-report
+test-results
+e2e
+src
+public
+index.html
+vite.config.js
+eslint.config.js
+*.md

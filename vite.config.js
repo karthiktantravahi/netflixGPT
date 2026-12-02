@@ -17,8 +17,32 @@ export default defineConfig({
     globals: true,
     environment: "jsdom",
     setupFiles: "./src/setupTests.js",
+    include: ["src/__tests__/**/*.{test,spec}.{js,jsx}"],
   },
   build: {
     outDir: "dist",
+    rollupOptions: {
+      output: {
+        manualChunks(id) {
+          if (!id.includes("node_modules")) return;
+          if (id.includes("@firebase/firestore") || id.includes("firebase/firestore")) {
+            return "firebase-firestore";
+          }
+          if (id.includes("@firebase") || id.includes("firebase/")) {
+            return "firebase-core";
+          }
+          if (
+            id.includes("node_modules/react/") ||
+            id.includes("node_modules/react-dom/") ||
+            id.includes("node_modules/react-router") ||
+            id.includes("node_modules/@reduxjs/toolkit") ||
+            id.includes("node_modules/react-redux") ||
+            id.includes("node_modules/redux")
+          ) {
+            return "framework";
+          }
+        },
+      },
+    },
   },
 });

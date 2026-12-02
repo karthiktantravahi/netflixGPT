@@ -1,13 +1,6 @@
 import { initializeApp } from "firebase/app";
 import { getAnalytics, isSupported } from "firebase/analytics";
 import { getAuth, connectAuthEmulator } from "firebase/auth";
-import {
-  getFirestore,
-  initializeFirestore,
-  persistentLocalCache,
-  persistentMultipleTabManager,
-  connectFirestoreEmulator,
-} from "firebase/firestore";
 
 // Read Firebase configuration from Vite environment variables with graceful fallbacks
 const firebaseConfig = {
@@ -37,33 +30,14 @@ export const app = initializeApp(firebaseConfig);
 // Initialize Firebase Authentication
 export const auth = getAuth(app);
 
-// Initialize Cloud Firestore with multi-tab persistent local cache where supported
-let firestoreDb;
-try {
-  if (typeof window !== "undefined" && typeof indexedDB !== "undefined") {
-    firestoreDb = initializeFirestore(app, {
-      localCache: persistentLocalCache({
-        tabManager: persistentMultipleTabManager(),
-      }),
-    });
-  } else {
-    firestoreDb = getFirestore(app);
-  }
-} catch {
-  firestoreDb = getFirestore(app);
-}
-
-export const db = firestoreDb;
-
-// Optional local Firebase Emulator Suite hookup for development/testing
+// Optional local Firebase Auth Emulator hookup for development/testing
 if (import.meta.env.VITE_USE_FIREBASE_EMULATOR === "true") {
   try {
     connectAuthEmulator(auth, "http://127.0.0.1:9099", {
       disableWarnings: true,
     });
-    connectFirestoreEmulator(db, "127.0.0.1", 8080);
   } catch (err) {
-    console.warn("[FIREBASE] Emulator connection skipped:", err.message);
+    console.warn("[FIREBASE] Auth emulator connection skipped:", err.message);
   }
 }
 
