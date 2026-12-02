@@ -9,11 +9,72 @@ import {
   orderBy,
   limit,
   addDoc,
+  writeBatch,
   serverTimestamp,
   onSnapshot,
 } from "firebase/firestore";
 import { db } from "../utils/firebase";
 import { DEFAULT_USER_PREFERENCES } from "../utils/constants";
+
+const TRANSIENT_FIRESTORE_CODES = new Set([
+  "unavailable",
+  "deadline-exceeded",
+  "aborted",
+  "resource-exhausted",
+]);
+
+let lastRecordedWatch = { key: null, timestamp: 0 };
+
+/**
+ * Converts Firestore Timestamps / Date objects into serializable epoch milliseconds.
+ */
+export function normalizeTimestamp(value) {
+  if (value === null || value === undefined) return null;
+  if (typeof value === "number") return value;
+  if (typeof value?.toMillis === "function") return value.toMillis();
+  if (typeof value?.seconds === "number") {
+    return value.seconds * 1000 + Math.floor((value.nanoseconds || 0) / 1e6);
+  }
+  if (value instanceof Date) return value.getTime();
+  if (typeof value === "string") {
+    const parsed = Date.parse(value);
+    return Number.isNaN(parsed) ? null : parsed;
+  }
+  return null;
+}
+
+/**
+ * Determines whether a Firestore error is transient and safe to retry for idempotent reads.
+ */
+export function isTransientFirestoreError(error) {
+  const code = String(error?.code || "").replace(/^firestore\//, "");
+  return TRANSIENT_FIRESTORE_CODES.has(code);
+}
+
+/**
+ * Retries idempotent Firestore read operations with bounded exponential backoff.
+ * Note: Mutations are NOT retried here because Firestore's native persistent write queue
+ * handles offline mutations without creating duplicate writes.
+ */
+export async function withFirestoreReadRetry(
+  operation,
+  { maxRetries = 2, baseDelayMs = 150 } = {}
+) {
+  let lastError;
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    try {
+      return await operation();
+    } catch (error) {
+      lastError = error;
+      if (!isTransientFirestoreError(error) || attempt === maxRetries) {
+        throw error;
+      }
+      const delay = baseDelayMs * Math.pow(2, attempt);
+      await new Promise((resolve) => setTimeout(resolve, delay));
+    }
+  }
+  throw lastError;
+}
 
 /**
  * Normalizes Firestore preferences with defaults.
@@ -22,56 +83,109 @@ export function normalizePreferences(prefs = {}) {
   return {
     ...DEFAULT_USER_PREFERENCES,
     ...(prefs && typeof prefs === "object" ? prefs : {}),
-    favoriteGenres: Array.isArray(prefs?.favoriteGenres) ? prefs.favoriteGenres : [],
-    preferredMoods: Array.isArray(prefs?.preferredMoods) ? prefs.preferredMoods : [],
-    excludeGenres: Array.isArray(prefs?.excludeGenres) ? prefs.excludeGenres : [],
+    favoriteGenres: Array.isArray(prefs?.favoriteGenres)
+      ? prefs.favoriteGenres
+      : [],
+    preferredMoods: Array.isArray(prefs?.preferredMoods)
+      ? prefs.preferredMoods
+      : [],
+    excludeGenres: Array.isArray(prefs?.excludeGenres)
+      ? prefs.excludeGenres
+      : [],
     preferredDecade: prefs?.preferredDecade || "all",
     preferredRuntime: prefs?.preferredRuntime || "all",
     lang: prefs?.lang || "en",
     adultContent: Boolean(prefs?.adultContent),
     usePersonalization:
-      prefs?.usePersonalization !== undefined ? Boolean(prefs.usePersonalization) : true,
+      prefs?.usePersonalization !== undefined
+        ? Boolean(prefs.usePersonalization)
+        : true,
   };
 }
 
 /**
- * Creates or updates the user profile document in Firestore.
+ * Extracts snapshot metadata cleanly for stale-data and pending-write reconciliation.
+ */
+function extractSnapshotMeta(snapshot) {
+  return {
+    fromCache: Boolean(snapshot?.metadata?.fromCache),
+    hasPendingWrites: Boolean(snapshot?.metadata?.hasPendingWrites),
+  };
+}
+
+/**
+ * Normalizes a Firestore movie document into a Redux-serializable object.
+ */
+function normalizeMovieDoc(docSnap) {
+  const data = docSnap.data ? docSnap.data() : docSnap;
+  const rawId = docSnap.id ?? data.id;
+  const numericId = Number(rawId);
+  const id = !Number.isNaN(numericId) && String(numericId) === String(rawId)
+    ? numericId
+    : rawId;
+
+  return {
+    ...data,
+    id,
+    addedAt: normalizeTimestamp(data.addedAt),
+    favoritedAt: normalizeTimestamp(data.favoritedAt),
+    watchedAt: normalizeTimestamp(data.watchedAt),
+  };
+}
+
+/**
+ * Creates or selectively updates the user profile document in Firestore.
+ * Avoids redundant writes on every login when existing profile fields match.
  */
 export async function createUserDocument(user, additionalData = {}) {
   if (!user || !user.uid) return null;
 
   const userRef = doc(db, "users", user.uid);
-  try {
-    const userSnapshot = await getDoc(userRef);
+  const userSnapshot = await withFirestoreReadRetry(() => getDoc(userRef));
 
-    if (!userSnapshot.exists()) {
-      const { displayName, email, photoURL } = user;
-      const createdAt = serverTimestamp();
-
-      await setDoc(userRef, {
-        uid: user.uid,
-        displayName: displayName || additionalData.displayName || "Netflix Explorer",
-        email: email || "",
-        photoURL: photoURL || additionalData.photoURL || "",
-        createdAt,
-        preferences: DEFAULT_USER_PREFERENCES,
-        ...additionalData,
-      });
-    } else if (additionalData && Object.keys(additionalData).length > 0) {
-      await setDoc(
-        userRef,
-        {
-          ...additionalData,
-          updatedAt: serverTimestamp(),
-        },
-        { merge: true }
-      );
-    }
+  if (!userSnapshot.exists()) {
+    const { displayName, email, photoURL } = user;
+    await setDoc(userRef, {
+      uid: user.uid,
+      displayName:
+        displayName || additionalData.displayName || "Netflix Explorer",
+      email: email || "",
+      photoURL: photoURL || additionalData.photoURL || "",
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      preferences: DEFAULT_USER_PREFERENCES,
+      ...additionalData,
+    });
     return userRef;
-  } catch (error) {
-    console.warn("[FIRESTORE] createUserDocument error:", error.message);
-    return null;
   }
+
+  const existing = userSnapshot.data() || {};
+  const updates = {};
+  if (
+    additionalData.displayName &&
+    additionalData.displayName !== existing.displayName
+  ) {
+    updates.displayName = additionalData.displayName;
+  }
+  if (
+    additionalData.photoURL &&
+    additionalData.photoURL !== existing.photoURL
+  ) {
+    updates.photoURL = additionalData.photoURL;
+  }
+
+  if (Object.keys(updates).length > 0) {
+    await setDoc(
+      userRef,
+      {
+        ...updates,
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true }
+    );
+  }
+
+  return userRef;
 }
 
 /**
@@ -79,50 +193,50 @@ export async function createUserDocument(user, additionalData = {}) {
  */
 export async function getUserProfile(uid) {
   if (!uid) return null;
-  try {
-    const userRef = doc(db, "users", uid);
-    const snap = await getDoc(userRef);
-    if (!snap.exists()) return null;
-    const data = snap.data();
-    return {
-      ...data,
-      preferences: normalizePreferences(data.preferences),
-    };
-  } catch (error) {
-    console.warn("[FIRESTORE] getUserProfile error:", error.message);
-    return null;
-  }
+  const userRef = doc(db, "users", uid);
+  const snap = await withFirestoreReadRetry(() => getDoc(userRef));
+  if (!snap.exists()) return null;
+  const data = snap.data();
+  return {
+    ...data,
+    createdAt: normalizeTimestamp(data.createdAt),
+    updatedAt: normalizeTimestamp(data.updatedAt),
+    preferences: normalizePreferences(data.preferences),
+  };
 }
 
 /**
  * Real-time subscription to the user's profile and preferences.
+ * Preserves existing state on error by invoking `onError` instead of resetting data.
  */
-export function subscribeToUserProfile(uid, callback) {
+export function subscribeToUserProfile(uid, callback, onError = null) {
   if (!uid) return () => {};
-  try {
-    const userRef = doc(db, "users", uid);
-    return onSnapshot(
-      userRef,
-      (snap) => {
-        if (snap.exists()) {
-          const data = snap.data();
-          callback({
+  const userRef = doc(db, "users", uid);
+  return onSnapshot(
+    userRef,
+    { includeMetadataChanges: true },
+    (snap) => {
+      const meta = extractSnapshotMeta(snap);
+      if (snap.exists()) {
+        const data = snap.data();
+        callback(
+          {
             ...data,
+            createdAt: normalizeTimestamp(data.createdAt),
+            updatedAt: normalizeTimestamp(data.updatedAt),
             preferences: normalizePreferences(data.preferences),
-          });
-        } else {
-          callback({ preferences: DEFAULT_USER_PREFERENCES });
-        }
-      },
-      (error) => {
-        console.warn("[FIRESTORE] User profile listener error:", error.message);
-        callback({ preferences: DEFAULT_USER_PREFERENCES });
+          },
+          meta
+        );
+      } else {
+        callback({ preferences: DEFAULT_USER_PREFERENCES }, meta);
       }
-    );
-  } catch (err) {
-    console.warn("[FIRESTORE] Failed to subscribe to user profile:", err.message);
-    return () => {};
-  }
+    },
+    (error) => {
+      console.error("[FIRESTORE] User profile listener error:", error);
+      if (onError) onError(error);
+    }
+  );
 }
 
 /**
@@ -140,7 +254,10 @@ export async function updateUserPreferences(uid, preferences) {
     },
     { merge: true }
   );
-  return normalized;
+  return {
+    ...normalized,
+    updatedAt: Date.now(),
+  };
 }
 
 /**
@@ -156,13 +273,18 @@ function sanitizeMovieData(movie) {
 
   return {
     id: movie.id,
-    title: movie.title || movie.name || movie.original_title || "Untitled",
+    title: String(
+      movie.title || movie.name || movie.original_title || "Untitled"
+    ).slice(0, 300),
     poster_path: movie.poster_path || "",
     backdrop_path: movie.backdrop_path || "",
-    vote_average: movie.vote_average || 0,
+    vote_average:
+      typeof movie.vote_average === "number"
+        ? Math.min(10, Math.max(0, movie.vote_average))
+        : 0,
     release_date: movie.release_date || movie.first_air_date || "",
-    overview: movie.overview || "",
-    genre_ids: genreIds,
+    overview: String(movie.overview || "").slice(0, 5000),
+    genre_ids: genreIds.slice(0, 20),
   };
 }
 
@@ -187,14 +309,19 @@ function deduplicateMovies(movies) {
  * Adds a movie to the user's Watchlist (subcollection `users/{uid}/watchlist/{movieId}`).
  */
 export async function addToWatchlist(uid, movie) {
-  if (!uid || !movie || !movie.id) throw new Error("User ID and movie are required");
+  if (!uid || !movie || !movie.id) {
+    throw new Error("User ID and movie are required");
+  }
   const movieRef = doc(db, "users", uid, "watchlist", String(movie.id));
-  const data = {
-    ...sanitizeMovieData(movie),
+  const sanitized = sanitizeMovieData(movie);
+  await setDoc(movieRef, {
+    ...sanitized,
     addedAt: serverTimestamp(),
+  });
+  return {
+    ...sanitized,
+    addedAt: Date.now(),
   };
-  await setDoc(movieRef, data);
-  return data;
 }
 
 /**
@@ -212,56 +339,55 @@ export async function removeFromWatchlist(uid, movieId) {
  */
 export async function getWatchlist(uid) {
   if (!uid) return [];
-  try {
-    const q = query(collection(db, "users", uid, "watchlist"), orderBy("addedAt", "desc"));
-    const snapshot = await getDocs(q);
-    return deduplicateMovies(
-      snapshot.docs.map((d) => ({ ...d.data(), id: Number(d.id) || d.id }))
-    );
-  } catch (error) {
-    console.warn("[FIRESTORE] getWatchlist error:", error.message);
-    return [];
-  }
+  const q = query(
+    collection(db, "users", uid, "watchlist"),
+    orderBy("addedAt", "desc")
+  );
+  const snapshot = await withFirestoreReadRetry(() => getDocs(q));
+  return deduplicateMovies(snapshot.docs.map(normalizeMovieDoc));
 }
 
 /**
  * Real-time subscription to the user's Watchlist.
+ * Preserves existing state on error via `onError`.
  */
-export function subscribeToWatchlist(uid, callback) {
+export function subscribeToWatchlist(uid, callback, onError = null) {
   if (!uid) return () => {};
-  try {
-    const q = query(collection(db, "users", uid, "watchlist"), orderBy("addedAt", "desc"));
-    return onSnapshot(
-      q,
-      (snapshot) => {
-        const list = deduplicateMovies(
-          snapshot.docs.map((d) => ({ ...d.data(), id: Number(d.id) || d.id }))
-        );
-        callback(list);
-      },
-      (error) => {
-        console.warn("[FIRESTORE] Watchlist listener error:", error.message);
-        callback([]);
-      }
-    );
-  } catch (err) {
-    console.warn("[FIRESTORE] Failed to subscribe to watchlist:", err.message);
-    return () => {};
-  }
+  const q = query(
+    collection(db, "users", uid, "watchlist"),
+    orderBy("addedAt", "desc")
+  );
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list = deduplicateMovies(snapshot.docs.map(normalizeMovieDoc));
+      callback(list, extractSnapshotMeta(snapshot));
+    },
+    (error) => {
+      console.error("[FIRESTORE] Watchlist listener error:", error);
+      if (onError) onError(error);
+    }
+  );
 }
 
 /**
  * Adds a movie to the user's Favorites (subcollection `users/{uid}/favorites/{movieId}`).
  */
 export async function addToFavorites(uid, movie) {
-  if (!uid || !movie || !movie.id) throw new Error("User ID and movie are required");
+  if (!uid || !movie || !movie.id) {
+    throw new Error("User ID and movie are required");
+  }
   const movieRef = doc(db, "users", uid, "favorites", String(movie.id));
-  const data = {
-    ...sanitizeMovieData(movie),
+  const sanitized = sanitizeMovieData(movie);
+  await setDoc(movieRef, {
+    ...sanitized,
     favoritedAt: serverTimestamp(),
+  });
+  return {
+    ...sanitized,
+    favoritedAt: Date.now(),
   };
-  await setDoc(movieRef, data);
-  return data;
 }
 
 /**
@@ -277,46 +403,53 @@ export async function removeFromFavorites(uid, movieId) {
 /**
  * Real-time subscription to the user's Favorites.
  */
-export function subscribeToFavorites(uid, callback) {
+export function subscribeToFavorites(uid, callback, onError = null) {
   if (!uid) return () => {};
-  try {
-    const q = query(collection(db, "users", uid, "favorites"), orderBy("favoritedAt", "desc"));
-    return onSnapshot(
-      q,
-      (snapshot) => {
-        const list = deduplicateMovies(
-          snapshot.docs.map((d) => ({ ...d.data(), id: Number(d.id) || d.id }))
-        );
-        callback(list);
-      },
-      (error) => {
-        console.warn("[FIRESTORE] Favorites listener error:", error.message);
-        callback([]);
-      }
-    );
-  } catch (err) {
-    console.warn("[FIRESTORE] Failed to subscribe to favorites:", err.message);
-    return () => {};
-  }
+  const q = query(
+    collection(db, "users", uid, "favorites"),
+    orderBy("favoritedAt", "desc")
+  );
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list = deduplicateMovies(snapshot.docs.map(normalizeMovieDoc));
+      callback(list, extractSnapshotMeta(snapshot));
+    },
+    (error) => {
+      console.error("[FIRESTORE] Favorites listener error:", error);
+      if (onError) onError(error);
+    }
+  );
 }
 
 /**
  * Records a movie in the user's watch history (deduplicated by movieId doc key).
+ * Lightly throttles identical consecutive opens within 5s to avoid redundant writes.
  */
 export async function recordWatchHistory(uid, movie) {
-  if (!uid || !movie || !movie.id) return null;
-  try {
-    const movieRef = doc(db, "users", uid, "watchHistory", String(movie.id));
-    const sanitized = sanitizeMovieData(movie);
-    await setDoc(movieRef, {
-      ...sanitized,
-      watchedAt: serverTimestamp(),
-    });
-    return sanitized;
-  } catch (error) {
-    console.warn("[FIRESTORE] recordWatchHistory error:", error.message);
-    return null;
+  if (!uid || !movie || !movie.id) {
+    throw new Error("User ID and movie are required");
   }
+
+  const sanitized = sanitizeMovieData(movie);
+  const cacheKey = `${uid}:${movie.id}`;
+  const now = Date.now();
+  if (lastRecordedWatch.key === cacheKey && now - lastRecordedWatch.timestamp < 5000) {
+    return { ...sanitized, watchedAt: now };
+  }
+  lastRecordedWatch = { key: cacheKey, timestamp: now };
+
+  const movieRef = doc(db, "users", uid, "watchHistory", String(movie.id));
+  await setDoc(movieRef, {
+    ...sanitized,
+    watchedAt: serverTimestamp(),
+  });
+
+  return {
+    ...sanitized,
+    watchedAt: now,
+  };
 }
 
 /**
@@ -324,50 +457,42 @@ export async function recordWatchHistory(uid, movie) {
  */
 export async function getWatchHistory(uid, limitCount = 20) {
   if (!uid) return [];
-  try {
-    const q = query(
-      collection(db, "users", uid, "watchHistory"),
-      orderBy("watchedAt", "desc"),
-      limit(limitCount)
-    );
-    const snapshot = await getDocs(q);
-    return deduplicateMovies(
-      snapshot.docs.map((d) => ({ ...d.data(), id: Number(d.id) || d.id }))
-    );
-  } catch (error) {
-    console.warn("[FIRESTORE] getWatchHistory error:", error.message);
-    return [];
-  }
+  const q = query(
+    collection(db, "users", uid, "watchHistory"),
+    orderBy("watchedAt", "desc"),
+    limit(limitCount)
+  );
+  const snapshot = await withFirestoreReadRetry(() => getDocs(q));
+  return deduplicateMovies(snapshot.docs.map(normalizeMovieDoc));
 }
 
 /**
  * Real-time subscription to the user's watch history.
  */
-export function subscribeToWatchHistory(uid, callback, limitCount = 20) {
+export function subscribeToWatchHistory(
+  uid,
+  callback,
+  limitCount = 20,
+  onError = null
+) {
   if (!uid) return () => {};
-  try {
-    const q = query(
-      collection(db, "users", uid, "watchHistory"),
-      orderBy("watchedAt", "desc"),
-      limit(limitCount)
-    );
-    return onSnapshot(
-      q,
-      (snapshot) => {
-        const list = deduplicateMovies(
-          snapshot.docs.map((d) => ({ ...d.data(), id: Number(d.id) || d.id }))
-        );
-        callback(list);
-      },
-      (error) => {
-        console.warn("[FIRESTORE] Watch history listener error:", error.message);
-        callback([]);
-      }
-    );
-  } catch (err) {
-    console.warn("[FIRESTORE] Failed to subscribe to watch history:", err.message);
-    return () => {};
-  }
+  const q = query(
+    collection(db, "users", uid, "watchHistory"),
+    orderBy("watchedAt", "desc"),
+    limit(limitCount)
+  );
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list = deduplicateMovies(snapshot.docs.map(normalizeMovieDoc));
+      callback(list, extractSnapshotMeta(snapshot));
+    },
+    (error) => {
+      console.error("[FIRESTORE] Watch history listener error:", error);
+      if (onError) onError(error);
+    }
+  );
 }
 
 /**
@@ -381,31 +506,49 @@ export async function removeFromWatchHistory(uid, movieId) {
 }
 
 /**
- * Clears all watch history records for the user.
+ * Atomically clears watch history records for the user using writeBatch.
  */
 export async function clearWatchHistory(uid) {
   if (!uid) throw new Error("User ID is required");
-  const q = query(collection(db, "users", uid, "watchHistory"), limit(100));
-  const snapshot = await getDocs(q);
-  const deletePromises = snapshot.docs.map((d) => deleteDoc(d.ref));
-  await Promise.all(deletePromises);
+  const q = query(collection(db, "users", uid, "watchHistory"), limit(500));
+  const snapshot = await withFirestoreReadRetry(() => getDocs(q));
+  if (snapshot.docs.length === 0) return;
+
+  const batch = writeBatch(db);
+  snapshot.docs.forEach((d) => batch.delete(d.ref));
+  await batch.commit();
 }
 
 /**
  * Stores an AI recommendation prompt and result titles in the user's search history.
+ * Throws on failure so callers can surface actionable sync warnings.
  */
-export async function recordSearchHistory(uid, queryText, recommendedTitles = []) {
-  if (!uid || !queryText) return;
-  try {
-    const historyCol = collection(db, "users", uid, "searchHistory");
-    await addDoc(historyCol, {
-      query: queryText.trim(),
-      recommendedTitles,
-      searchedAt: serverTimestamp(),
-    });
-  } catch (error) {
-    console.warn("[FIRESTORE] recordSearchHistory error:", error.message);
+export async function recordSearchHistory(
+  uid,
+  queryText,
+  recommendedTitles = []
+) {
+  if (!uid || !queryText) {
+    throw new Error("User ID and search query are required");
   }
+  const historyCol = collection(db, "users", uid, "searchHistory");
+  const cleanQuery = queryText.trim().slice(0, 500);
+  const cleanTitles = Array.isArray(recommendedTitles)
+    ? recommendedTitles.slice(0, 20).map((t) => String(t))
+    : [];
+
+  const docRef = await addDoc(historyCol, {
+    query: cleanQuery,
+    recommendedTitles: cleanTitles,
+    searchedAt: serverTimestamp(),
+  });
+
+  return {
+    id: docRef.id,
+    query: cleanQuery,
+    recommendedTitles: cleanTitles,
+    searchedAt: Date.now(),
+  };
 }
 
 /**
@@ -413,55 +556,68 @@ export async function recordSearchHistory(uid, queryText, recommendedTitles = []
  */
 export async function getSearchHistory(uid, limitCount = 15) {
   if (!uid) return [];
-  try {
-    const q = query(
-      collection(db, "users", uid, "searchHistory"),
-      orderBy("searchedAt", "desc"),
-      limit(limitCount)
-    );
-    const snapshot = await getDocs(q);
-    return snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
-  } catch (error) {
-    console.warn("[FIRESTORE] getSearchHistory error:", error.message);
-    return [];
-  }
+  const q = query(
+    collection(db, "users", uid, "searchHistory"),
+    orderBy("searchedAt", "desc"),
+    limit(limitCount)
+  );
+  const snapshot = await withFirestoreReadRetry(() => getDocs(q));
+  return snapshot.docs.map((d) => {
+    const data = d.data();
+    return {
+      id: d.id,
+      ...data,
+      searchedAt: normalizeTimestamp(data.searchedAt),
+    };
+  });
 }
 
 /**
  * Real-time subscription to the user's AI search history.
  */
-export function subscribeToSearchHistory(uid, callback, limitCount = 15) {
+export function subscribeToSearchHistory(
+  uid,
+  callback,
+  limitCount = 15,
+  onError = null
+) {
   if (!uid) return () => {};
-  try {
-    const q = query(
-      collection(db, "users", uid, "searchHistory"),
-      orderBy("searchedAt", "desc"),
-      limit(limitCount)
-    );
-    return onSnapshot(
-      q,
-      (snapshot) => {
-        const list = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
-        callback(list);
-      },
-      (error) => {
-        console.warn("[FIRESTORE] Search history listener error:", error.message);
-        callback([]);
-      }
-    );
-  } catch (err) {
-    console.warn("[FIRESTORE] Failed to subscribe to search history:", err.message);
-    return () => {};
-  }
+  const q = query(
+    collection(db, "users", uid, "searchHistory"),
+    orderBy("searchedAt", "desc"),
+    limit(limitCount)
+  );
+  return onSnapshot(
+    q,
+    { includeMetadataChanges: true },
+    (snapshot) => {
+      const list = snapshot.docs.map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          ...data,
+          searchedAt: normalizeTimestamp(data.searchedAt),
+        };
+      });
+      callback(list, extractSnapshotMeta(snapshot));
+    },
+    (error) => {
+      console.error("[FIRESTORE] Search history listener error:", error);
+      if (onError) onError(error);
+    }
+  );
 }
 
 /**
- * Clears all AI search history records for the user.
+ * Atomically clears AI search history records for the user using writeBatch.
  */
 export async function clearSearchHistory(uid) {
   if (!uid) throw new Error("User ID is required");
-  const q = query(collection(db, "users", uid, "searchHistory"), limit(50));
-  const snapshot = await getDocs(q);
-  const deletePromises = snapshot.docs.map((d) => deleteDoc(d.ref));
-  await Promise.all(deletePromises);
+  const q = query(collection(db, "users", uid, "searchHistory"), limit(500));
+  const snapshot = await withFirestoreReadRetry(() => getDocs(q));
+  if (snapshot.docs.length === 0) return;
+
+  const batch = writeBatch(db);
+  snapshot.docs.forEach((d) => batch.delete(d.ref));
+  await batch.commit();
 }

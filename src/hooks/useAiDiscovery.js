@@ -5,6 +5,7 @@ import {
   setAiError,
   setAiLoading,
 } from "../utils/gptSlice";
+import { setSyncError } from "../utils/userDataSlice";
 import { getAiMovieRecommendations } from "../services/aiService";
 import { recordSearchHistory } from "../services/firestoreService";
 
@@ -128,7 +129,16 @@ export const useAiDiscovery = () => {
         );
 
         if (userId && result.movienames?.length > 0) {
-          recordSearchHistory(userId, displayPrompt, result.movienames);
+          recordSearchHistory(userId, displayPrompt, result.movienames).catch(
+            (historyErr) => {
+              console.error("[FIRESTORE] Failed to save search history:", historyErr);
+              dispatch(
+                setSyncError(
+                  historyErr?.message || "Failed to save AI search history."
+                )
+              );
+            }
+          );
         }
 
         return true;

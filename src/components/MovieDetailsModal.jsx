@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { clearSelectedMovieId, setSelectedMovieId } from "../utils/moviesSlice";
-import { addToWatchHistoryState } from "../utils/userDataSlice";
+import { addToWatchHistoryState, setSyncError } from "../utils/userDataSlice";
 import { API_OPTIONS, TMDB_BASE_URL, IMG_CDN } from "../utils/constants";
 import {
   addToWatchlist,
@@ -130,11 +130,20 @@ const MovieDetailsModal = () => {
 
         // Record watch history asynchronously and update Redux immediately
         if (user?.uid) {
-          recordWatchHistory(user.uid, movieData).then((saved) => {
-            if (saved) {
-              dispatch(addToWatchHistoryState(saved));
-            }
-          });
+          recordWatchHistory(user.uid, movieData)
+            .then((saved) => {
+              if (saved) {
+                dispatch(addToWatchHistoryState(saved));
+              }
+            })
+            .catch((historyErr) => {
+              console.error("[FIRESTORE] Failed to record watch history:", historyErr);
+              dispatch(
+                setSyncError(
+                  historyErr?.message || "Failed to save viewing history."
+                )
+              );
+            });
         }
       } catch (err) {
         console.error("[TMDB/MODAL] Error fetching movie details:", err);
@@ -178,7 +187,8 @@ const MovieDetailsModal = () => {
         await addToWatchlist(user.uid, movie);
         showToast(`Added "${movie.title}" to My List!`, "success");
       }
-    } catch {
+    } catch (err) {
+      dispatch(setSyncError(err?.message || "Failed to update My List."));
       showToast("Failed to update My List. Check network connection.", "error");
     }
   };
@@ -193,7 +203,8 @@ const MovieDetailsModal = () => {
         await addToFavorites(user.uid, movie);
         showToast(`Added "${movie.title}" to Favorites!`, "success");
       }
-    } catch {
+    } catch (err) {
+      dispatch(setSyncError(err?.message || "Failed to update Favorites."));
       showToast("Failed to update Favorites.", "error");
     }
   };

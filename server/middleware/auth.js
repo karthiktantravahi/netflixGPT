@@ -2,8 +2,9 @@ import { getApps, initializeApp, cert } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
 
 let isFirebaseAdminInitialized = false;
+let hasServiceAccountCredentials = false;
 
-// Initialize Firebase Admin if project ID or service account is configured
+// Initialize Firebase Admin if service account or project ID is configured
 try {
   const existingApps = getApps();
   if (existingApps.length === 0) {
@@ -17,6 +18,7 @@ try {
         projectId,
       });
       isFirebaseAdminInitialized = true;
+      hasServiceAccountCredentials = true;
     } else if (projectId) {
       initializeApp({
         projectId,
@@ -25,6 +27,7 @@ try {
     }
   } else {
     isFirebaseAdminInitialized = true;
+    hasServiceAccountCredentials = Boolean(process.env.FIREBASE_SERVICE_ACCOUNT_KEY);
   }
 } catch (error) {
   console.warn(
@@ -61,9 +64,10 @@ export async function verifyFirebaseToken(req, res, next) {
         req.user = decodedToken;
         return next();
       } catch (verifyErr) {
-        if (process.env.NODE_ENV !== "production") {
+        // Only fall back in local dev if service account credentials are NOT configured
+        if (!hasServiceAccountCredentials && process.env.NODE_ENV !== "production") {
           console.warn(
-            "[AUTH] Admin verification warning in dev mode. Proceeding with user context."
+            "[AUTH] Admin SDK lacks service account in local dev mode. Proceeding with dev context."
           );
           req.user = { uid: "dev-user", email: "dev@netflixgpt.local" };
           return next();
@@ -74,9 +78,14 @@ export async function verifyFirebaseToken(req, res, next) {
           details: verifyErr.message,
         });
       }
-    } else {
+    } else if (process.env.NODE_ENV !== "production") {
       req.user = { uid: "authenticated-client" };
       return next();
+    } else {
+      return res.status(503).json({
+        error: "Service Unavailable",
+        message: "Server authentication is not configured.",
+      });
     }
   } catch {
     return res.status(500).json({

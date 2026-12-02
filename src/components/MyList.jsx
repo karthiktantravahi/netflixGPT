@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import Header from "./Header";
 import MovieDetailsModal from "./MovieDetailsModal";
 import { removeFromWatchlist } from "../services/firestoreService";
-import { removeFromWatchlistState } from "../utils/userDataSlice";
+import { removeFromWatchlistState, setSyncError } from "../utils/userDataSlice";
 import { setSelectedMovieId } from "../utils/moviesSlice";
 import { useToast } from "../context/ToastContext";
 import { IMG_CDN, TMDB_GENRES } from "../utils/constants";
@@ -87,7 +87,8 @@ const MyList = () => {
       await removeFromWatchlist(user.uid, movie.id);
       dispatch(removeFromWatchlistState(movie.id));
       showToast(`Removed "${movie.title}" from My List`, "info");
-    } catch {
+    } catch (err) {
+      dispatch(setSyncError(err?.message || "Failed to remove movie from My List."));
       showToast("Failed to remove movie. Please try again.", "error");
     }
   };

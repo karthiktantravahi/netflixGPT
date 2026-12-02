@@ -2,10 +2,19 @@
   "emulators": {
     "dataconnect": {
       "dataDir": "dataconnect/.dataconnect/pgliteData"
+    },
+    "firestore": {
+      "port": 8080
+    },
+    "auth": {
+      "port": 9099
     }
   },
   "dataconnect": {
     "source": "dataconnect"
+  },
+  "firestore": {
+    "rules": "firestore.rules"
   },
   "hosting": {
     "public": "dist",

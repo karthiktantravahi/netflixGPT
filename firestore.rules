@@ -11,28 +11,134 @@ service cloud.firestore {
       return isAuthenticated() && request.auth.uid == userId;
     }
 
+    function isValidPreferences(prefs) {
+      return prefs is map
+        && prefs.keys().hasOnly([
+          'lang',
+          'adultContent',
+          'favoriteGenres',
+          'preferredMoods',
+          'preferredDecade',
+          'preferredRuntime',
+          'excludeGenres',
+          'usePersonalization'
+        ])
+        && (!('lang' in prefs) || (prefs.lang is string && prefs.lang.size() <= 20))
+        && (!('adultContent' in prefs) || prefs.adultContent is bool)
+        && (!('favoriteGenres' in prefs) || (prefs.favoriteGenres is list && prefs.favoriteGenres.size() <= 20))
+        && (!('preferredMoods' in prefs) || (prefs.preferredMoods is list && prefs.preferredMoods.size() <= 20))
+        && (!('excludeGenres' in prefs) || (prefs.excludeGenres is list && prefs.excludeGenres.size() <= 20))
+        && (!('preferredDecade' in prefs) || (prefs.preferredDecade is string && prefs.preferredDecade.size() <= 20))
+        && (!('preferredRuntime' in prefs) || (prefs.preferredRuntime is string && prefs.preferredRuntime.size() <= 20))
+        && (!('usePersonalization' in prefs) || prefs.usePersonalization is bool);
+    }
+
+    function isValidUserFields(data, userId) {
+      return data.keys().hasOnly([
+          'uid',
+          'displayName',
+          'email',
+          'photoURL',
+          'createdAt',
+          'updatedAt',
+          'preferences'
+        ])
+        && (!('uid' in data) || (data.uid is string && data.uid == userId))
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() <= 120))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 254))
+        && (!('photoURL' in data) || (data.photoURL is string && data.photoURL.size() <= 1024))
+        && (!('createdAt' in data) || data.createdAt is timestamp)
+        && (!('updatedAt' in data) || data.updatedAt is timestamp)
+        && (!('preferences' in data) || isValidPreferences(data.preferences));
+    }
+
+    function isValidUserCreate(userId) {
+      let data = request.resource.data;
+      return isValidUserFields(data, userId)
+        && (
+          ('uid' in data && data.uid == userId)
+          || ('preferences' in data)
+        );
+    }
+
+    function isValidUserUpdate(userId) {
+      let data = request.resource.data;
+      return isValidUserFields(data, userId)
+        // Prevent changing uid or backdating/tampering createdAt once set
+        && (!('uid' in resource.data) || data.uid == resource.data.uid)
+        && (!('createdAt' in resource.data) || data.createdAt == resource.data.createdAt);
+    }
+
+    function isValidMovieDoc(movieId, timestampField) {
+      let data = request.resource.data;
+      return data.keys().hasAll(['id', 'title', timestampField])
+        && data.keys().hasOnly([
+          'id',
+          'title',
+          'poster_path',
+          'backdrop_path',
+          'vote_average',
+          'release_date',
+          'overview',
+          'genre_ids',
+          timestampField
+        ])
+        && (
+          (data.id is int && string(data.id) == movieId)
+          || (data.id is string && data.id == movieId)
+        )
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 300
+        && (!('poster_path' in data) || (data.poster_path is string && data.poster_path.size() <= 500))
+        && (!('backdrop_path' in data) || (data.backdrop_path is string && data.backdrop_path.size() <= 500))
+        && (!('vote_average' in data) || (data.vote_average is number && data.vote_average >= 0 && data.vote_average <= 10))
+        && (!('release_date' in data) || (data.release_date is string && data.release_date.size() <= 40))
+        && (!('overview' in data) || (data.overview is string && data.overview.size() <= 5000))
+        && (!('genre_ids' in data) || (data.genre_ids is list && data.genre_ids.size() <= 20))
+        && data[timestampField] is timestamp;
+    }
+
+    function isValidSearchHistoryDoc() {
+      let data = request.resource.data;
+      return data.keys().hasAll(['query', 'searchedAt'])
+        && data.keys().hasOnly(['query', 'recommendedTitles', 'searchedAt'])
+        && data.query is string && data.query.size() >= 1 && data.query.size() <= 500
+        && (!('recommendedTitles' in data) || (data.recommendedTitles is list && data.recommendedTitles.size() <= 20))
+        && data.searchedAt is timestamp;
+    }
+
     // User profiles & subcollections
     match /users/{userId} {
-      allow read, write: if isOwner(userId);
+      allow read: if isOwner(userId);
+      allow create: if isOwner(userId) && isValidUserCreate(userId);
+      allow update: if isOwner(userId) && isValidUserUpdate(userId);
+      allow delete: if isOwner(userId);
 
       // Watchlist subcollection
       match /watchlist/{movieId} {
-        allow read, write: if isOwner(userId);
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidMovieDoc(movieId, 'addedAt');
+        allow delete: if isOwner(userId);
       }
 
       // Favorites subcollection
       match /favorites/{movieId} {
-        allow read, write: if isOwner(userId);
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidMovieDoc(movieId, 'favoritedAt');
+        allow delete: if isOwner(userId);
       }
 
       // Watch history subcollection
       match /watchHistory/{movieId} {
-        allow read, write: if isOwner(userId);
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidMovieDoc(movieId, 'watchedAt');
+        allow delete: if isOwner(userId);
       }
 
       // Search history subcollection
       match /searchHistory/{searchId} {
-        allow read, write: if isOwner(userId);
+        allow read: if isOwner(userId);
+        allow create, update: if isOwner(userId) && isValidSearchHistoryDoc();
+        allow delete: if isOwner(userId);
       }
     }
 

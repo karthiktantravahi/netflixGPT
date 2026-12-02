@@ -5,6 +5,7 @@ import LoadingScreen from "./LoadingScreen";
 import ProtectedRoute from "./ProtectedRoute";
 import PublicOnlyRoute from "./PublicOnlyRoute";
 import NotFound from "./NotFound";
+import SyncStatusBanner from "./SyncStatusBanner";
 import { AuthProvider } from "../context/AuthContext";
 import { ToastProvider } from "../context/ToastContext";
 
@@ -66,6 +67,7 @@ const Body = () => {
             <Suspense fallback={<LoadingScreen />}>
               <RouterProvider router={appRouter} />
             </Suspense>
+            <SyncStatusBanner />
           </div>
         </ToastProvider>
       </AuthProvider>

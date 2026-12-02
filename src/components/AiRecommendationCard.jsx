@@ -1,6 +1,7 @@
 import React from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { setSelectedMovieId } from "../utils/moviesSlice";
+import { setSyncError } from "../utils/userDataSlice";
 import {
   addToWatchlist,
   removeFromWatchlist,
@@ -65,7 +66,8 @@ const AiRecommendationCard = ({ movie }) => {
         await addToWatchlist(user.uid, movie);
         showToast(`Added "${movie.title}" to My List!`, "success");
       }
-    } catch {
+    } catch (err) {
+      dispatch(setSyncError(err?.message || "Failed to update My List."));
       showToast("Failed to update My List.", "error");
     }
   };
@@ -82,7 +84,8 @@ const AiRecommendationCard = ({ movie }) => {
         await addToFavorites(user.uid, movie);
         showToast(`Added "${movie.title}" to Favorites!`, "success");
       }
-    } catch {
+    } catch (err) {
+      dispatch(setSyncError(err?.message || "Failed to update Favorites."));
       showToast("Failed to update Favorites.", "error");
     }
   };

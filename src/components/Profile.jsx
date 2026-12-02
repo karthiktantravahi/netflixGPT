@@ -15,6 +15,8 @@ import {
   clearWatchHistoryState,
   removeFromWatchHistoryState,
   clearSearchHistoryState,
+  setSyncError,
+  clearSyncError,
 } from "../utils/userDataSlice";
 import { setSelectedMovieId } from "../utils/moviesSlice";
 import { setGptSearchView, setPendingPrompt } from "../utils/gptSlice";
@@ -92,13 +94,15 @@ const Profile = () => {
     setIsSavingPrefs(true);
     try {
       const saved = await updateUserPreferences(user.uid, draftPrefs);
-      dispatch(setPreferences(saved));
+      dispatch(setPreferences({ preferences: saved, uid: user.uid, updatedAt: saved.updatedAt }));
+      dispatch(clearSyncError());
       setLocalPrefEdits(null);
       if (saved.lang) {
         dispatch(changeLanguage(saved.lang));
       }
       showToast("Discovery preferences saved!", "success");
-    } catch {
+    } catch (err) {
+      dispatch(setSyncError(err?.message || "Failed to save preferences."));
       showToast("Failed to save preferences. Please try again.", "error");
     } finally {
       setIsSavingPrefs(false);
@@ -111,7 +115,8 @@ const Profile = () => {
       await clearSearchHistory(user.uid);
       dispatch(clearSearchHistoryState());
       showToast("AI search history cleared.", "info");
-    } catch {
+    } catch (err) {
+      dispatch(setSyncError(err?.message || "Failed to clear search history."));
       showToast("Failed to clear search history.", "error");
     }
   };
@@ -122,7 +127,8 @@ const Profile = () => {
       await clearWatchHistory(user.uid);
       dispatch(clearWatchHistoryState());
       showToast("Viewing history cleared.", "info");
-    } catch {
+    } catch (err) {
+      dispatch(setSyncError(err?.message || "Failed to clear viewing history."));
       showToast("Failed to clear viewing history.", "error");
     }
   };
@@ -134,7 +140,8 @@ const Profile = () => {
       await removeFromWatchHistory(user.uid, movie.id);
       dispatch(removeFromWatchHistoryState(movie.id));
       showToast(`Removed "${movie.title}" from viewing history`, "info");
-    } catch {
+    } catch (err) {
+      dispatch(setSyncError(err?.message || "Failed to remove viewing history item."));
       showToast("Failed to remove history entry.", "error");
     }
   };

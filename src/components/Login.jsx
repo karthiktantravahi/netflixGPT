@@ -11,6 +11,7 @@ import { useNavigate } from "react-router-dom";
 import { useDispatch } from "react-redux";
 import { addUser } from "../utils/userSlice";
 import { LOGIN_BACKGROUND, USER_AVATAR } from "../utils/constants";
+import { useAuth } from "../context/AuthContext";
 
 function formatAuthError(errorCode) {
   switch (errorCode) {
@@ -32,6 +33,7 @@ function formatAuthError(errorCode) {
 const Login = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
+  const { sessionError, clearSessionError } = useAuth();
 
   const [isSignInForm, setIsSignInForm] = useState(true);
   const [errorMessage, setErrorMessage] = useState(null);
@@ -44,9 +46,11 @@ const Login = () => {
   const toggleSigninForm = () => {
     setIsSignInForm(!isSignInForm);
     setErrorMessage(null);
+    clearSessionError?.();
   };
 
   const handleButtonClick = async () => {
+    clearSessionError?.();
     const emailVal = email.current?.value || "";
     const passwordVal = password.current?.value || "";
     const nameVal = name.current?.value || "";
@@ -139,8 +143,10 @@ const Login = () => {
           placeholder="Password"
           className="p-3 my-3 w-full bg-gray-700/80 rounded border border-gray-600 focus:outline-none focus:border-red-600"
         />
-        {errorMessage && (
-          <p className="text-red-500 font-medium text-sm py-2">{errorMessage}</p>
+        {(errorMessage || sessionError) && (
+          <p role="alert" className="text-red-500 font-medium text-sm py-2">
+            {errorMessage || sessionError}
+          </p>
         )}
         <button
           onClick={handleButtonClick}

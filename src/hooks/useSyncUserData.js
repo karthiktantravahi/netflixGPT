@@ -8,12 +8,15 @@ import {
   subscribeToSearchHistory,
 } from "../services/firestoreService";
 import {
+  setSyncOwner,
   setWatchlist,
   setFavorites,
   setPreferences,
   setProfileMeta,
   setWatchHistory,
   setSearchHistory,
+  setOnlineStatus,
+  setSyncError,
   clearUserDataState,
 } from "../utils/userDataSlice";
 import { changeLanguage } from "../utils/configslice";
@@ -21,53 +24,115 @@ import { changeLanguage } from "../utils/configslice";
 export const useSyncUserData = () => {
   const dispatch = useDispatch();
   const user = useSelector((state) => state.user);
+  const syncRetryTrigger = useSelector(
+    (state) => state.userData?.syncRetryTrigger || 0
+  );
+  const uid = user?.uid || null;
 
+  // Listen to browser connectivity changes for offline/reconcile awareness
   useEffect(() => {
-    if (!user?.uid) {
+    if (typeof window === "undefined") return;
+
+    const handleOnline = () => dispatch(setOnlineStatus(true));
+    const handleOffline = () => dispatch(setOnlineStatus(false));
+
+    dispatch(setOnlineStatus(navigator.onLine));
+    window.addEventListener("online", handleOnline);
+    window.addEventListener("offline", handleOffline);
+
+    return () => {
+      window.removeEventListener("online", handleOnline);
+      window.removeEventListener("offline", handleOffline);
+    };
+  }, [dispatch]);
+
+  // Real-time Firestore synchronization scoped strictly to active uid
+  useEffect(() => {
+    if (!uid) {
       dispatch(clearUserDataState());
       return;
     }
 
-    const unsubWatchlist = subscribeToWatchlist(user.uid, (list) => {
-      dispatch(setWatchlist(list));
-    });
+    let isActive = true;
+    dispatch(setSyncOwner(uid));
 
-    const unsubFavorites = subscribeToFavorites(user.uid, (list) => {
-      dispatch(setFavorites(list));
-    });
+    const handleListenerError = (source) => (error) => {
+      if (!isActive) return;
+      const message = error?.message || `Failed to sync ${source}.`;
+      dispatch(setSyncError(`${source}: ${message}`));
+    };
 
-    const unsubProfile = subscribeToUserProfile(user.uid, (profile) => {
-      if (profile?.preferences) {
-        dispatch(setPreferences(profile.preferences));
-        if (profile.preferences.lang) {
-          dispatch(changeLanguage(profile.preferences.lang));
+    const unsubWatchlist = subscribeToWatchlist(
+      uid,
+      (items, meta) => {
+        if (!isActive) return;
+        dispatch(setWatchlist({ items, uid, meta }));
+      },
+      handleListenerError("Watchlist")
+    );
+
+    const unsubFavorites = subscribeToFavorites(
+      uid,
+      (items, meta) => {
+        if (!isActive) return;
+        dispatch(setFavorites({ items, uid, meta }));
+      },
+      handleListenerError("Favorites")
+    );
+
+    const unsubProfile = subscribeToUserProfile(
+      uid,
+      (profile, meta) => {
+        if (!isActive) return;
+        if (profile?.preferences) {
+          dispatch(
+            setPreferences({
+              preferences: profile.preferences,
+              uid,
+              meta,
+              updatedAt: profile.updatedAt || 0,
+            })
+          );
+          if (profile.preferences.lang) {
+            dispatch(changeLanguage(profile.preferences.lang));
+          }
         }
-      }
-      if (profile?.createdAt) {
-        const createdMillis =
-          typeof profile.createdAt?.toMillis === "function"
-            ? profile.createdAt.toMillis()
-            : profile.createdAt;
-        dispatch(setProfileMeta({ createdAt: createdMillis }));
-      }
-    });
+        if (profile?.createdAt) {
+          dispatch(setProfileMeta({ uid, createdAt: profile.createdAt }));
+        }
+      },
+      handleListenerError("Profile")
+    );
 
-    const unsubHistory = subscribeToWatchHistory(user.uid, (history) => {
-      dispatch(setWatchHistory(history));
-    });
+    const unsubHistory = subscribeToWatchHistory(
+      uid,
+      (items, meta) => {
+        if (!isActive) return;
+        dispatch(setWatchHistory({ items, uid, meta }));
+      },
+      20,
+      handleListenerError("Viewing History")
+    );
 
-    const unsubSearches = subscribeToSearchHistory(user.uid, (searches) => {
-      dispatch(setSearchHistory(searches));
-    });
+    const unsubSearches = subscribeToSearchHistory(
+      uid,
+      (items, meta) => {
+        if (!isActive) return;
+        dispatch(setSearchHistory({ items, uid, meta }));
+      },
+      15,
+      handleListenerError("Search History")
+    );
 
     return () => {
+      isActive = false;
       unsubWatchlist();
       unsubFavorites();
       unsubProfile();
       unsubHistory();
       unsubSearches();
     };
-  }, [user?.uid, dispatch]);
+  }, [uid, syncRetryTrigger, dispatch]);
 };
 
 export default useSyncUserData;
