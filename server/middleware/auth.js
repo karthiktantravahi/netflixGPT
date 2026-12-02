@@ -78,7 +78,7 @@ export async function verifyFirebaseToken(req, res, next) {
       req.user = { uid: "authenticated-client" };
       return next();
     }
-  } catch (error) {
+  } catch {
     return res.status(500).json({
       error: "Authentication Error",
       message: "Internal error during token verification.",

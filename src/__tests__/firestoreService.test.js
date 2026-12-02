@@ -5,6 +5,10 @@ import {
   addToFavorites,
   removeFromFavorites,
   createUserDocument,
+  updateUserPreferences,
+  normalizePreferences,
+  clearWatchHistory,
+  removeFromWatchHistory,
 } from "../services/firestoreService";
 
 // Mock Firebase Firestore functions
@@ -27,7 +31,7 @@ vi.mock("firebase/firestore", () => {
     })),
     getDocs: vi.fn(() =>
       Promise.resolve({
-        docs: [],
+        docs: [{ ref: "mock-ref-1" }, { ref: "mock-ref-2" }],
       })
     ),
     query: vi.fn((col) => col),
@@ -49,12 +53,17 @@ describe("Firestore Service Functions", () => {
     title: "Oppenheimer",
     poster_path: "/oppen.jpg",
     vote_average: 8.9,
+    genres: [
+      { id: 18, name: "Drama" },
+      { id: 36, name: "History" },
+    ],
   };
 
-  it("addToWatchlist saves sanitized movie with server timestamp", async () => {
+  it("addToWatchlist saves sanitized movie and extracts genre_ids from genres array", async () => {
     const result = await addToWatchlist(mockUid, mockMovie);
     expect(result.id).toBe(99);
     expect(result.title).toBe("Oppenheimer");
+    expect(result.genre_ids).toEqual([18, 36]);
     expect(result.addedAt).toBe("MOCK_TIMESTAMP");
   });
 
@@ -86,5 +95,36 @@ describe("Firestore Service Functions", () => {
       email: "jane@test.com",
     });
     expect(userRef).toBeDefined();
+  });
+
+  it("normalizePreferences provides safe defaults for incomplete data", () => {
+    const prefs = normalizePreferences({
+      favoriteGenres: ["Sci-Fi"],
+      lang: "telugu",
+    });
+    expect(prefs.favoriteGenres).toEqual(["Sci-Fi"]);
+    expect(prefs.lang).toBe("telugu");
+    expect(prefs.preferredDecade).toBe("all");
+    expect(prefs.usePersonalization).toBe(true);
+  });
+
+  it("updateUserPreferences normalizes and saves preferences", async () => {
+    const saved = await updateUserPreferences(mockUid, {
+      favoriteGenres: ["Thriller"],
+      preferredMoods: ["Dark & Gritty"],
+    });
+    expect(saved.favoriteGenres).toEqual(["Thriller"]);
+    expect(saved.preferredMoods).toEqual(["Dark & Gritty"]);
+  });
+
+  it("updateUserPreferences throws when uid is missing", async () => {
+    await expect(updateUserPreferences(null, {})).rejects.toThrow();
+  });
+
+  it("removeFromWatchHistory and clearWatchHistory execute cleanly", async () => {
+    const removed = await removeFromWatchHistory(mockUid, 99);
+    expect(removed).toBe(99);
+    await expect(clearWatchHistory(mockUid)).resolves.toBeUndefined();
+    await expect(clearWatchHistory(null)).rejects.toThrow();
   });
 });

@@ -2,7 +2,7 @@ import { auth } from "../utils/firebase";
 
 /**
  * Request AI-powered movie recommendations from the secure backend.
- * Supports structured mood combinations, decade preferences, plot twist selectors, and genre constraints.
+ * Supports structured mood combinations, filters, user personalization context, and refinements.
  *
  * @param {Object|string} params - Search configuration or raw query string
  * @param {string} [legacyLang="en"] - Fallback language if first argument is string
@@ -12,6 +12,8 @@ export async function getAiMovieRecommendations(params, legacyLang = "en") {
   let query = "";
   let moods = [];
   let filters = {};
+  let userContext = null;
+  let refinement = "";
   let language = legacyLang;
 
   if (typeof params === "string") {
@@ -20,6 +22,8 @@ export async function getAiMovieRecommendations(params, legacyLang = "en") {
     query = params.query || "";
     moods = params.moods || [];
     filters = params.filters || {};
+    userContext = params.userContext || null;
+    refinement = params.refinement || "";
     language = params.language || "en";
   }
 
@@ -44,6 +48,8 @@ export async function getAiMovieRecommendations(params, legacyLang = "en") {
       query,
       moods,
       filters,
+      userContext,
+      refinement,
       language,
     }),
   });

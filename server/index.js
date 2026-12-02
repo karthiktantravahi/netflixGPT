@@ -43,7 +43,7 @@ app.use((req, res, next) => {
 });
 
 // Central Error Handler
-app.use((err, req, res, next) => {
+app.use((err, req, res, _next) => {
   console.error("[SERVER/ERROR]", err.stack);
   res.status(err.status || 500).json({
     error: err.name || "InternalServerError",

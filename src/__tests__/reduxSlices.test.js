@@ -2,7 +2,6 @@ import { describe, it, expect } from "vitest";
 import userReducer, { addUser, removeUser } from "../utils/userSlice";
 import moviesReducer, {
   addNowPlayingMovies,
-  addPopularMovies,
   addTrailerVideo,
 } from "../utils/moviesSlice";
 import gptReducer, {

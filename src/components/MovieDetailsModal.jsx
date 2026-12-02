@@ -1,6 +1,7 @@
-import React, { useEffect, useState, useCallback } from "react";
+import React, { useEffect, useState, useCallback, useRef } from "react";
 import { useDispatch, useSelector } from "react-redux";
 import { clearSelectedMovieId, setSelectedMovieId } from "../utils/moviesSlice";
+import { addToWatchHistoryState } from "../utils/userDataSlice";
 import { API_OPTIONS, TMDB_BASE_URL, IMG_CDN } from "../utils/constants";
 import {
   addToWatchlist,
@@ -20,6 +21,8 @@ import {
   Clock,
   Calendar,
   Film,
+  AlertCircle,
+  RotateCcw,
 } from "lucide-react";
 
 const BACKDROP_CDN = "https://image.tmdb.org/t/p/w1280";
@@ -31,24 +34,31 @@ const MovieDetailsModal = () => {
   const { watchlist, favorites } = useSelector((state) => state.userData);
   const { showToast } = useToast();
 
-  const [movie, setMovie] = useState(null);
-  const [credits, setCredits] = useState(null);
-  const [trailerKey, setTrailerKey] = useState(null);
-  const [similarMovies, setSimilarMovies] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [detailsState, setDetailsState] = useState({
+    loadedId: null,
+    movie: null,
+    credits: null,
+    trailerKey: null,
+    similarMovies: [],
+    error: null,
+  });
   const [isPlayingTrailer, setIsPlayingTrailer] = useState(false);
+  const [retryToken, setRetryToken] = useState(0);
+  const closeButtonRef = useRef(null);
 
-  const isInWatchlist = watchlist?.some((m) => m.id === selectedMovieId);
-  const isFavorite = favorites?.some((m) => m.id === selectedMovieId);
+  const isInWatchlist = watchlist?.some(
+    (m) => String(m.id) === String(selectedMovieId)
+  );
+  const isFavorite = favorites?.some(
+    (m) => String(m.id) === String(selectedMovieId)
+  );
 
   const handleClose = useCallback(() => {
     dispatch(clearSelectedMovieId());
-    setMovie(null);
-    setTrailerKey(null);
     setIsPlayingTrailer(false);
   }, [dispatch]);
 
-  // Handle ESC key to close modal
+  // Handle ESC key & initial focus when modal opens
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === "Escape") handleClose();
@@ -56,6 +66,7 @@ const MovieDetailsModal = () => {
     if (selectedMovieId) {
       window.addEventListener("keydown", handleKeyDown);
       document.body.style.overflow = "hidden";
+      closeButtonRef.current?.focus();
     }
     return () => {
       window.removeEventListener("keydown", handleKeyDown);
@@ -68,45 +79,75 @@ const MovieDetailsModal = () => {
     if (!selectedMovieId) return;
 
     let isMounted = true;
-    setIsLoading(true);
-    setIsPlayingTrailer(false);
 
     const fetchAllDetails = async () => {
       try {
         const [movieRes, creditsRes, videosRes, similarRes] = await Promise.all([
-          fetch(`${TMDB_BASE_URL}/movie/${selectedMovieId}?language=en-US`, API_OPTIONS),
-          fetch(`${TMDB_BASE_URL}/movie/${selectedMovieId}/credits?language=en-US`, API_OPTIONS),
-          fetch(`${TMDB_BASE_URL}/movie/${selectedMovieId}/videos?language=en-US`, API_OPTIONS),
-          fetch(`${TMDB_BASE_URL}/movie/${selectedMovieId}/similar?language=en-US&page=1`, API_OPTIONS),
+          fetch(
+            `${TMDB_BASE_URL}/movie/${selectedMovieId}?language=en-US`,
+            API_OPTIONS
+          ),
+          fetch(
+            `${TMDB_BASE_URL}/movie/${selectedMovieId}/credits?language=en-US`,
+            API_OPTIONS
+          ),
+          fetch(
+            `${TMDB_BASE_URL}/movie/${selectedMovieId}/videos?language=en-US`,
+            API_OPTIONS
+          ),
+          fetch(
+            `${TMDB_BASE_URL}/movie/${selectedMovieId}/similar?language=en-US&page=1`,
+            API_OPTIONS
+          ),
         ]);
 
-        const movieData = movieRes.ok ? await movieRes.json() : null;
+        if (!movieRes.ok) {
+          throw new Error("Unable to load movie details from TMDB.");
+        }
+
+        const movieData = await movieRes.json();
         const creditsData = creditsRes.ok ? await creditsRes.json() : null;
         const videosData = videosRes.ok ? await videosRes.json() : null;
         const similarData = similarRes.ok ? await similarRes.json() : null;
 
-        if (isMounted && movieData) {
-          setMovie(movieData);
-          setCredits(creditsData);
+        if (!isMounted) return;
 
-          // Find YouTube trailer
-          const trailers = (videosData?.results || []).filter(
-            (v) => v.type === "Trailer" && v.site === "YouTube"
-          );
-          const trailer = trailers.length > 0 ? trailers[0] : videosData?.results?.[0];
-          setTrailerKey(trailer?.key || null);
+        const trailers = (videosData?.results || []).filter(
+          (v) => v.type === "Trailer" && v.site === "YouTube"
+        );
+        const trailer =
+          trailers.length > 0 ? trailers[0] : videosData?.results?.[0];
 
-          setSimilarMovies((similarData?.results || []).slice(0, 6));
+        setIsPlayingTrailer(false);
+        setDetailsState({
+          loadedId: selectedMovieId,
+          movie: movieData,
+          credits: creditsData,
+          trailerKey: trailer?.key || null,
+          similarMovies: (similarData?.results || []).slice(0, 6),
+          error: null,
+        });
 
-          // Record watch history asynchronously
-          if (user?.uid) {
-            recordWatchHistory(user.uid, movieData);
-          }
+        // Record watch history asynchronously and update Redux immediately
+        if (user?.uid) {
+          recordWatchHistory(user.uid, movieData).then((saved) => {
+            if (saved) {
+              dispatch(addToWatchHistoryState(saved));
+            }
+          });
         }
       } catch (err) {
         console.error("[TMDB/MODAL] Error fetching movie details:", err);
-      } finally {
-        if (isMounted) setIsLoading(false);
+        if (isMounted) {
+          setDetailsState({
+            loadedId: selectedMovieId,
+            movie: null,
+            credits: null,
+            trailerKey: null,
+            similarMovies: [],
+            error: err.message || "Movie details could not be loaded.",
+          });
+        }
       }
     };
 
@@ -115,9 +156,17 @@ const MovieDetailsModal = () => {
     return () => {
       isMounted = false;
     };
-  }, [selectedMovieId, user?.uid]);
+  }, [selectedMovieId, user?.uid, dispatch, retryToken]);
 
   if (!selectedMovieId) return null;
+
+  const isLoading = detailsState.loadedId !== selectedMovieId;
+  const { movie, credits, trailerKey, similarMovies, error } = detailsState;
+
+  const handleRetry = () => {
+    setDetailsState((prev) => ({ ...prev, loadedId: null, error: null }));
+    setRetryToken((c) => c + 1);
+  };
 
   const handleToggleWatchlist = async () => {
     if (!user?.uid || !movie) return;
@@ -165,6 +214,7 @@ const MovieDetailsModal = () => {
     <div
       role="dialog"
       aria-modal="true"
+      aria-labelledby={movie ? "modal-movie-title" : undefined}
       className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 md:p-6 overflow-y-auto bg-black/80 backdrop-blur-md transition-opacity"
       onClick={handleClose}
     >
@@ -174,9 +224,11 @@ const MovieDetailsModal = () => {
       >
         {/* Close Button */}
         <button
+          ref={closeButtonRef}
+          type="button"
           onClick={handleClose}
           aria-label="Close details"
-          className="absolute top-4 right-4 z-20 bg-neutral-900/80 hover:bg-neutral-800 p-2.5 rounded-full text-white backdrop-blur transition shadow-lg"
+          className="absolute top-4 right-4 z-20 bg-neutral-900/80 hover:bg-neutral-800 focus:outline-none focus:ring-2 focus:ring-white p-2.5 rounded-full text-white backdrop-blur transition shadow-lg"
         >
           <X className="w-5 h-5" />
         </button>
@@ -184,7 +236,25 @@ const MovieDetailsModal = () => {
         {isLoading ? (
           <div className="p-8 flex flex-col items-center justify-center min-h-[400px] space-y-4">
             <div className="w-12 h-12 border-4 border-neutral-700 border-t-red-600 rounded-full animate-spin" />
-            <p className="text-gray-400 text-sm animate-pulse">Loading cinematic preview...</p>
+            <p className="text-gray-400 text-sm animate-pulse">
+              Loading cinematic preview...
+            </p>
+          </div>
+        ) : error ? (
+          <div className="p-10 flex flex-col items-center justify-center min-h-[340px] text-center space-y-4">
+            <div className="p-4 bg-red-950/60 border border-red-700/60 rounded-full text-red-400">
+              <AlertCircle className="w-8 h-8" />
+            </div>
+            <h2 className="text-xl font-bold">Could not load movie details</h2>
+            <p className="text-gray-400 text-sm max-w-md">{error}</p>
+            <button
+              type="button"
+              onClick={handleRetry}
+              className="px-5 py-2.5 bg-red-600 hover:bg-red-700 text-white text-sm font-semibold rounded-lg transition flex items-center gap-2"
+            >
+              <RotateCcw className="w-4 h-4" />
+              <span>Retry</span>
+            </button>
           </div>
         ) : movie ? (
           <div className="overflow-y-auto">
@@ -200,28 +270,36 @@ const MovieDetailsModal = () => {
                 />
               ) : (
                 <>
-                  <img
-                    src={
-                      movie.backdrop_path
-                        ? `${BACKDROP_CDN}${movie.backdrop_path}`
-                        : movie.poster_path
-                        ? `${IMG_CDN}${movie.poster_path}`
-                        : "/fallback-backdrop.jpg"
-                    }
-                    alt={movie.title}
-                    className="w-full h-full object-cover object-center"
-                  />
+                  {movie.backdrop_path || movie.poster_path ? (
+                    <img
+                      src={
+                        movie.backdrop_path
+                          ? `${BACKDROP_CDN}${movie.backdrop_path}`
+                          : `${IMG_CDN}${movie.poster_path}`
+                      }
+                      alt={movie.title}
+                      className="w-full h-full object-cover object-center"
+                    />
+                  ) : (
+                    <div className="w-full h-full bg-neutral-900 flex items-center justify-center text-gray-500">
+                      <Film className="w-12 h-12" />
+                    </div>
+                  )}
                   <div className="absolute inset-0 bg-gradient-to-t from-neutral-900 via-neutral-900/40 to-transparent" />
 
                   {/* Play Action on Backdrop */}
                   <div className="absolute bottom-6 left-6 right-6 flex flex-col gap-3">
-                    <h1 className="text-2xl sm:text-4xl font-extrabold drop-shadow-md">
+                    <h1
+                      id="modal-movie-title"
+                      className="text-2xl sm:text-4xl font-extrabold drop-shadow-md"
+                    >
                       {movie.title}
                     </h1>
 
                     <div className="flex flex-wrap items-center gap-3">
                       {trailerKey && (
                         <button
+                          type="button"
                           onClick={() => setIsPlayingTrailer(true)}
                           className="px-6 py-2.5 bg-white hover:bg-neutral-200 text-black font-bold rounded-lg transition shadow flex items-center gap-2 text-sm sm:text-base"
                         >
@@ -231,6 +309,7 @@ const MovieDetailsModal = () => {
                       )}
 
                       <button
+                        type="button"
                         onClick={handleToggleWatchlist}
                         className={`p-2.5 rounded-lg border text-sm font-semibold transition flex items-center gap-2 ${
                           isInWatchlist
@@ -252,8 +331,13 @@ const MovieDetailsModal = () => {
                       </button>
 
                       <button
+                        type="button"
                         onClick={handleToggleFavorites}
-                        aria-label="Toggle Favorite"
+                        aria-label={
+                          isFavorite
+                            ? "Remove from Favorites"
+                            : "Add to Favorites"
+                        }
                         className={`p-2.5 rounded-lg border transition ${
                           isFavorite
                             ? "bg-red-950/80 border-red-500 text-red-500"
@@ -261,7 +345,9 @@ const MovieDetailsModal = () => {
                         }`}
                       >
                         <Heart
-                          className={`w-4 h-4 ${isFavorite ? "fill-red-500" : ""}`}
+                          className={`w-4 h-4 ${
+                            isFavorite ? "fill-red-500" : ""
+                          }`}
                         />
                       </button>
                     </div>
@@ -340,10 +426,11 @@ const MovieDetailsModal = () => {
                   </h3>
                   <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
                     {similarMovies.map((similar) => (
-                      <div
+                      <button
                         key={similar.id}
+                        type="button"
                         onClick={() => dispatch(setSelectedMovieId(similar.id))}
-                        className="group relative cursor-pointer rounded-lg overflow-hidden bg-neutral-800 border border-neutral-700/50 hover:border-red-600 transition duration-200 transform hover:-translate-y-1"
+                        className="group relative text-left cursor-pointer rounded-lg overflow-hidden bg-neutral-800 border border-neutral-700/50 hover:border-red-600 focus:outline-none focus:ring-2 focus:ring-red-600 transition duration-200 transform hover:-translate-y-1"
                       >
                         {similar.poster_path ? (
                           <img
@@ -365,7 +452,7 @@ const MovieDetailsModal = () => {
                             ⭐ {similar.vote_average?.toFixed(1) || "N/A"}
                           </span>
                         </div>
-                      </div>
+                      </button>
                     ))}
                   </div>
                 </div>

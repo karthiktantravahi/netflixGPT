@@ -1,17 +1,16 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import lang from "../utils/languageConstants";
 import { useDispatch, useSelector } from "react-redux";
 import {
-  addGptMovieResult,
-  setAiLoading,
-  setAiError,
   toggleMood,
   clearMoods,
   setFilters,
   resetFilters,
+  togglePersonalization,
+  clearPendingPrompt,
+  clearAiSearch,
 } from "../utils/gptSlice";
-import { getAiMovieRecommendations } from "../services/aiService";
-import { recordSearchHistory } from "../services/firestoreService";
+import { useAiDiscovery } from "../hooks/useAiDiscovery";
 import {
   Sparkles,
   Search,
@@ -19,6 +18,8 @@ import {
   X,
   RotateCcw,
   Zap,
+  UserCheck,
+  Wand2,
 } from "lucide-react";
 
 export const MOOD_PILLS = [
@@ -42,68 +43,60 @@ export const PROMPT_PRESETS = [
   "Comfort movies for a rainy evening at home",
 ];
 
-const GENRE_OPTIONS = ["Horror", "Romance", "Animation", "Comedy", "Documentary", "Sci-Fi"];
+const GENRE_OPTIONS = [
+  "Horror",
+  "Romance",
+  "Animation",
+  "Comedy",
+  "Documentary",
+  "Sci-Fi",
+];
 
 const GptSearchBar = () => {
   const dispatch = useDispatch();
-  const user = useSelector((store) => store.user);
-  const langkey = useSelector((store) => store.config.lang) || "en";
-  const { selectedMoods, activeFilters, isLoading, errorMessage } = useSelector(
-    (store) => store.gpt
-  );
+  const langkey = useSelector((store) => store.config?.lang) || "en";
+  const {
+    selectedMoods,
+    activeFilters,
+    isLoading,
+    errorMessage,
+    personalizationEnabled,
+    pendingPrompt,
+    recommendations,
+  } = useSelector((store) => store.gpt);
+  const { preferences, favorites } = useSelector((store) => store.userData);
 
   const [showFilters, setShowFilters] = useState(false);
   const searchText = useRef(null);
+  const { executeDiscovery } = useAiDiscovery();
 
-  const handleSearch = async (overridePrompt = null) => {
-    const rawQuery = overridePrompt !== null ? overridePrompt : searchText.current?.value || "";
-    const trimmedQuery = rawQuery.trim();
-
-    if (!trimmedQuery && selectedMoods.length === 0) {
-      dispatch(
-        setAiError("Please type a description or pick at least one mood pill to discover movies.")
-      );
-      return;
-    }
+  const handleSearch = async (overridePrompt = null, options = {}) => {
+    const rawQuery =
+      overridePrompt !== null
+        ? overridePrompt
+        : searchText.current?.value || "";
 
     if (overridePrompt !== null && searchText.current) {
       searchText.current.value = overridePrompt;
     }
 
-    dispatch(setAiLoading(true));
+    await executeDiscovery({
+      query: rawQuery,
+      ...options,
+    });
+  };
 
-    try {
-      const result = await getAiMovieRecommendations({
-        query: trimmedQuery,
-        moods: selectedMoods,
-        filters: activeFilters,
-        language: langkey,
-      });
-
-      dispatch(
-        addGptMovieResult({
-          recommendations: result.recommendations || [],
-          movienames: result.movienames || [],
-          movieResults: result.movieResults || [],
-          query: trimmedQuery || selectedMoods.join(" + "),
-        })
-      );
-
-      // Record in user's search history
-      if (user?.uid && result.movienames?.length > 0) {
-        recordSearchHistory(user.uid, trimmedQuery || selectedMoods.join(", "), result.movienames);
+  // Auto-run search if navigated from Profile search history
+  useEffect(() => {
+    if (pendingPrompt) {
+      const promptToRun = pendingPrompt;
+      dispatch(clearPendingPrompt());
+      if (searchText.current) {
+        searchText.current.value = promptToRun;
       }
-    } catch (err) {
-      console.error("[AI-SEARCH] Request error:", err);
-      dispatch(
-        setAiError(err.message || "Failed to generate recommendations. Please try again.")
-      );
+      executeDiscovery({ query: promptToRun });
     }
-  };
-
-  const handleMoodClick = (moodLabel) => {
-    dispatch(toggleMood(moodLabel));
-  };
+  }, [pendingPrompt, dispatch, executeDiscovery]);
 
   const handleGenreExcludeToggle = (genre) => {
     const current = activeFilters.excludeGenres || [];
@@ -112,6 +105,11 @@ const GptSearchBar = () => {
       : [...current, genre];
     dispatch(setFilters({ excludeGenres: updated }));
   };
+
+  const hasSavedTaste =
+    (preferences?.favoriteGenres?.length || 0) > 0 ||
+    (preferences?.preferredMoods?.length || 0) > 0 ||
+    (favorites?.length || 0) > 0;
 
   const labels = lang[langkey] || lang.en;
 
@@ -127,8 +125,65 @@ const GptSearchBar = () => {
           What vibe are you in the mood for?
         </h1>
         <p className="text-gray-400 text-xs sm:text-sm max-w-xl mx-auto">
-          Describe a plot, feeling, or atmosphere — or combine moods and let Gemini 2.0 unearth hidden masterpieces.
+          Describe a plot, feeling, or atmosphere — or combine moods and let Gemini 2.0 unearth personalized recommendations.
         </p>
+      </div>
+
+      {/* Personalization Context Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 bg-neutral-900/75 border border-neutral-800 rounded-xl px-4 py-2.5 text-xs backdrop-blur">
+        <div className="flex items-center gap-2 flex-wrap">
+          <button
+            type="button"
+            onClick={() => dispatch(togglePersonalization())}
+            aria-pressed={personalizationEnabled}
+            className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full border font-semibold transition ${
+              personalizationEnabled
+                ? "bg-emerald-950/80 border-emerald-500/60 text-emerald-300"
+                : "bg-neutral-800 border-neutral-700 text-gray-400"
+            }`}
+          >
+            <UserCheck className="w-3.5 h-3.5" />
+            <span>
+              Taste Personalization: {personalizationEnabled ? "ON" : "OFF"}
+            </span>
+          </button>
+
+          {personalizationEnabled && hasSavedTaste && (
+            <span className="text-gray-400 hidden sm:inline">
+              Using{" "}
+              {preferences?.favoriteGenres?.length > 0
+                ? `${preferences.favoriteGenres.slice(0, 3).join(", ")}`
+                : "your saved favorites & history"}
+            </span>
+          )}
+        </div>
+
+        <div className="flex items-center gap-2">
+          {hasSavedTaste && (
+            <button
+              type="button"
+              disabled={isLoading}
+              onClick={() => handleSearch("", { useTasteOnly: true })}
+              className="inline-flex items-center gap-1.5 px-3 py-1 bg-purple-900/50 hover:bg-purple-800/70 border border-purple-500/40 text-purple-200 font-semibold rounded-full transition disabled:opacity-50"
+            >
+              <Wand2 className="w-3.5 h-3.5" />
+              <span>Curate For My Taste</span>
+            </button>
+          )}
+          {recommendations?.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                if (searchText.current) searchText.current.value = "";
+                dispatch(clearAiSearch());
+              }}
+              className="inline-flex items-center gap-1 text-gray-400 hover:text-white px-2 py-1 transition"
+            >
+              <X className="w-3.5 h-3.5" />
+              <span>Clear Results</span>
+            </button>
+          )}
+        </div>
       </div>
 
       {/* Main Search Input Form */}
@@ -145,8 +200,12 @@ const GptSearchBar = () => {
             ref={searchText}
             type="text"
             disabled={isLoading}
+            aria-label="Movie discovery prompt"
             className="w-full pl-11 pr-4 py-3 bg-transparent text-white placeholder-gray-400 text-sm sm:text-base focus:outline-none"
-            placeholder={labels.gptSearchPlaceHolder || "e.g. A gripping sci-fi thriller with mind-bending paradoxes"}
+            placeholder={
+              labels.gptSearchPlaceHolder ||
+              "e.g. A gripping sci-fi thriller with mind-bending paradoxes"
+            }
           />
         </div>
 
@@ -154,8 +213,12 @@ const GptSearchBar = () => {
           <button
             type="button"
             onClick={() => setShowFilters(!showFilters)}
+            aria-expanded={showFilters}
             className={`px-3 py-3 rounded-xl border text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 ${
-              showFilters || Object.values(activeFilters).some((v) => v && v !== "all" && v.length !== 0)
+              showFilters ||
+              Object.values(activeFilters).some(
+                (v) => v && v !== "all" && v.length !== 0
+              )
                 ? "bg-purple-950/80 border-purple-500 text-purple-300"
                 : "bg-neutral-800 hover:bg-neutral-700 border-neutral-700 text-gray-300"
             }`}
@@ -187,13 +250,14 @@ const GptSearchBar = () => {
 
       {/* Collapsible Advanced Filters Drawer */}
       {showFilters && (
-        <div className="bg-neutral-900/95 border border-neutral-800 rounded-2xl p-5 shadow-2xl backdrop-blur space-y-4 animate-in fade-in duration-200">
+        <div className="bg-neutral-900/95 border border-neutral-800 rounded-2xl p-5 shadow-2xl backdrop-blur space-y-4">
           <div className="flex items-center justify-between pb-3 border-b border-neutral-800">
             <h3 className="text-sm font-bold text-gray-200 flex items-center gap-2">
               <SlidersHorizontal className="w-4 h-4 text-purple-400" />
               <span>Advanced Discovery Filters</span>
             </h3>
             <button
+              type="button"
               onClick={() => dispatch(resetFilters())}
               className="text-xs text-gray-400 hover:text-white flex items-center gap-1"
             >
@@ -205,10 +269,18 @@ const GptSearchBar = () => {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
             {/* Decade Selector */}
             <div>
-              <label className="block text-gray-400 font-semibold mb-1.5">Era / Decade</label>
+              <label
+                htmlFor="filter-decade"
+                className="block text-gray-400 font-semibold mb-1.5"
+              >
+                Era / Decade
+              </label>
               <select
+                id="filter-decade"
                 value={activeFilters.decade || "all"}
-                onChange={(e) => dispatch(setFilters({ decade: e.target.value }))}
+                onChange={(e) =>
+                  dispatch(setFilters({ decade: e.target.value }))
+                }
                 className="w-full bg-neutral-800 border border-neutral-700 rounded-lg p-2.5 text-white focus:outline-none focus:border-purple-500"
               >
                 <option value="all">Any Era</option>
@@ -217,16 +289,24 @@ const GptSearchBar = () => {
                 <option value="2000s">2000s Classics</option>
                 <option value="1990s">90s Golden Age</option>
                 <option value="1980s">80s Nostalgia</option>
-                <option value="classic">Vintage & Classics (Pre-1980)</option>
+                <option value="classic">Vintage &amp; Classics (Pre-1980)</option>
               </select>
             </div>
 
             {/* Runtime Preference */}
             <div>
-              <label className="block text-gray-400 font-semibold mb-1.5">Runtime</label>
+              <label
+                htmlFor="filter-runtime"
+                className="block text-gray-400 font-semibold mb-1.5"
+              >
+                Runtime
+              </label>
               <select
+                id="filter-runtime"
                 value={activeFilters.runtime || "all"}
-                onChange={(e) => dispatch(setFilters({ runtime: e.target.value }))}
+                onChange={(e) =>
+                  dispatch(setFilters({ runtime: e.target.value }))
+                }
                 className="w-full bg-neutral-800 border border-neutral-700 rounded-lg p-2.5 text-white focus:outline-none focus:border-purple-500"
               >
                 <option value="all">Any Duration</option>
@@ -242,19 +322,23 @@ const GptSearchBar = () => {
                 <input
                   type="checkbox"
                   checked={Boolean(activeFilters.plotTwist)}
-                  onChange={(e) => dispatch(setFilters({ plotTwist: e.target.checked }))}
+                  onChange={(e) =>
+                    dispatch(setFilters({ plotTwist: e.target.checked }))
+                  }
                   className="rounded text-purple-600 focus:ring-purple-500 w-4 h-4 bg-neutral-900 border-neutral-600"
                 />
-                <span className="text-gray-200 font-semibold">Shocking Plot Twist</span>
+                <span className="text-gray-200 font-semibold">
+                  Shocking Plot Twist
+                </span>
               </label>
             </div>
           </div>
 
           {/* Exclude Genres */}
           <div>
-            <label className="block text-gray-400 font-semibold mb-1.5">
+            <span className="block text-gray-400 font-semibold mb-1.5 text-xs">
               Exclude Genres (Hide unwanted genres)
-            </label>
+            </span>
             <div className="flex flex-wrap gap-2">
               {GENRE_OPTIONS.map((g) => {
                 const isExcluded = (activeFilters.excludeGenres || []).includes(g);
@@ -286,6 +370,7 @@ const GptSearchBar = () => {
           </span>
           {selectedMoods.length > 0 && (
             <button
+              type="button"
               onClick={() => dispatch(clearMoods())}
               className="text-gray-400 hover:text-red-400 flex items-center gap-1 transition"
             >
@@ -302,7 +387,8 @@ const GptSearchBar = () => {
               <button
                 key={pill.id}
                 type="button"
-                onClick={() => handleMoodClick(pill.label)}
+                aria-pressed={isSelected}
+                onClick={() => dispatch(toggleMood(pill.label))}
                 className={`px-3.5 py-1.5 rounded-full text-xs font-semibold border transition duration-200 flex items-center gap-1.5 select-none ${
                   isSelected
                     ? "bg-purple-600 border-purple-400 text-white shadow-[0_0_12px_rgba(168,85,247,0.4)] scale-105"
@@ -338,8 +424,18 @@ const GptSearchBar = () => {
 
       {/* Error Banner */}
       {errorMessage && (
-        <div className="p-4 bg-red-950/80 border border-red-700/80 text-red-200 text-xs sm:text-sm rounded-xl text-center shadow-lg backdrop-blur">
-          {errorMessage}
+        <div
+          role="alert"
+          className="p-4 bg-red-950/80 border border-red-700/80 text-red-200 text-xs sm:text-sm rounded-xl text-center shadow-lg backdrop-blur flex flex-col sm:flex-row items-center justify-center gap-3"
+        >
+          <span>{errorMessage}</span>
+          <button
+            type="button"
+            onClick={() => handleSearch()}
+            className="px-3 py-1 bg-red-700 hover:bg-red-600 text-white text-xs font-semibold rounded-md transition"
+          >
+            Retry
+          </button>
         </div>
       )}
     </div>

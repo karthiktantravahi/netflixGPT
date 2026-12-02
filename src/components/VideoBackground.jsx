@@ -13,7 +13,6 @@ const VideoBackground = ({ movieId, backdropPath = null }) => {
   const [isMuted, setIsMuted] = useState(true);
   const [isPlaying, setIsPlaying] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
-  const [videoLoaded, setVideoLoaded] = useState(false);
 
   useMovieTrailer(movieId);
 
@@ -87,7 +86,6 @@ const VideoBackground = ({ movieId, backdropPath = null }) => {
       {trailerKey ? (
         <iframe
           ref={iframeRef}
-          onLoad={() => setVideoLoaded(true)}
           className="w-full aspect-video scale-125 md:scale-135 pointer-events-none"
           src={`https://www.youtube.com/embed/${trailerKey}?autoplay=1&mute=1&controls=0&showinfo=0&modestbranding=1&rel=0&loop=1&playlist=${trailerKey}&playsinline=1&iv_load_policy=3&disablekb=1&enablejsapi=1&origin=${window.location.origin}`}
           title="Hero Video Trailer"

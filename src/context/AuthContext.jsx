@@ -5,6 +5,7 @@ import { useDispatch, useSelector } from "react-redux";
 import { addUser, removeUser } from "../utils/userSlice";
 import { USER_AVATAR } from "../utils/constants";
 import { createUserDocument } from "../services/firestoreService";
+import { useSyncUserData } from "../hooks/useSyncUserData";
 
 const AuthContext = createContext(null);
 
@@ -14,6 +15,9 @@ export const AuthProvider = ({ children }) => {
   const [currentUser, setCurrentUser] = useState(null);
   const [isAuthLoading, setIsAuthLoading] = useState(true);
 
+  // Sync Firestore user collections & preferences once per authenticated session
+  useSyncUserData();
+
   useEffect(() => {
     const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
       if (firebaseUser) {
@@ -22,6 +26,7 @@ export const AuthProvider = ({ children }) => {
           email: firebaseUser.email,
           displayName: firebaseUser.displayName || "Netflix Explorer",
           photoURL: firebaseUser.photoURL || USER_AVATAR,
+          createdAt: firebaseUser.metadata?.creationTime || null,
         };
 
         setCurrentUser(userData);

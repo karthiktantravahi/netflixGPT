@@ -1,20 +1,34 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { useSelector, useDispatch } from "react-redux";
 import { useNavigate } from "react-router-dom";
 import Header from "./Header";
 import MovieDetailsModal from "./MovieDetailsModal";
 import { useAuth } from "../context/AuthContext";
 import {
-  getUserProfile,
-  getWatchHistory,
-  getSearchHistory,
+  updateUserPreferences,
   clearSearchHistory,
+  clearWatchHistory,
+  removeFromWatchHistory,
 } from "../services/firestoreService";
-import { setSelectedMovieId } from "../utils/moviesSlice";
-import { useToast } from "../context/ToastContext";
-import { USER_AVATAR, IMG_CDN } from "../utils/constants";
 import {
-  User,
+  setPreferences,
+  clearWatchHistoryState,
+  removeFromWatchHistoryState,
+  clearSearchHistoryState,
+} from "../utils/userDataSlice";
+import { setSelectedMovieId } from "../utils/moviesSlice";
+import { setGptSearchView, setPendingPrompt } from "../utils/gptSlice";
+import { changeLanguage } from "../utils/configslice";
+import { useToast } from "../context/ToastContext";
+import {
+  USER_AVATAR,
+  IMG_CDN,
+  DISCOVERY_GENRE_OPTIONS,
+  SUPPORTED_LANGUAGES,
+  DEFAULT_USER_PREFERENCES,
+} from "../utils/constants";
+import { MOOD_PILLS } from "./GptSearchBar";
+import {
   Heart,
   Bookmark,
   History,
@@ -23,62 +37,113 @@ import {
   Calendar,
   Mail,
   LogOut,
-  Star,
   Film,
+  SlidersHorizontal,
+  Save,
+  Check,
+  Search,
+  X,
 } from "lucide-react";
 
 const Profile = () => {
   const dispatch = useDispatch();
   const navigate = useNavigate();
   const { user, signOutUser } = useAuth();
-  const { watchlist, favorites } = useSelector((state) => state.userData);
+  const {
+    watchlist,
+    favorites,
+    watchHistory,
+    searchHistory,
+    preferences,
+    profileCreatedAt,
+    isPreferencesLoaded,
+    isHistoryLoaded,
+  } = useSelector((state) => state.userData);
   const { showToast } = useToast();
 
-  const [profileData, setProfileData] = useState(null);
-  const [watchHistory, setWatchHistory] = useState([]);
-  const [searchHistory, setSearchHistory] = useState([]);
-  const [isLoading, setIsLoading] = useState(true);
+  const [localPrefEdits, setLocalPrefEdits] = useState(null);
+  const [isSavingPrefs, setIsSavingPrefs] = useState(false);
 
-  useEffect(() => {
+  const draftPrefs = {
+    ...DEFAULT_USER_PREFERENCES,
+    ...(preferences || {}),
+    ...(localPrefEdits || {}),
+  };
+
+  const toggleArrayPref = (field, value) => {
+    const base = {
+      ...DEFAULT_USER_PREFERENCES,
+      ...(preferences || {}),
+      ...(localPrefEdits || {}),
+    };
+    const current = base[field] || [];
+    const updated = current.includes(value)
+      ? current.filter((item) => item !== value)
+      : [...current, value];
+    setLocalPrefEdits({ ...(localPrefEdits || {}), [field]: updated });
+  };
+
+  const updatePrefField = (field, value) => {
+    setLocalPrefEdits((prev) => ({ ...(prev || {}), [field]: value }));
+  };
+
+  const handleSavePreferences = async () => {
     if (!user?.uid) return;
-
-    let isMounted = true;
-    const fetchUserData = async () => {
-      try {
-        const [profile, history, searches] = await Promise.all([
-          getUserProfile(user.uid),
-          getWatchHistory(user.uid, 12),
-          getSearchHistory(user.uid, 10),
-        ]);
-
-        if (isMounted) {
-          setProfileData(profile);
-          setWatchHistory(history);
-          setSearchHistory(searches);
-        }
-      } catch (err) {
-        console.warn("[PROFILE] Error fetching profile data:", err);
-      } finally {
-        if (isMounted) setIsLoading(false);
+    setIsSavingPrefs(true);
+    try {
+      const saved = await updateUserPreferences(user.uid, draftPrefs);
+      dispatch(setPreferences(saved));
+      setLocalPrefEdits(null);
+      if (saved.lang) {
+        dispatch(changeLanguage(saved.lang));
       }
-    };
+      showToast("Discovery preferences saved!", "success");
+    } catch {
+      showToast("Failed to save preferences. Please try again.", "error");
+    } finally {
+      setIsSavingPrefs(false);
+    }
+  };
 
-    fetchUserData();
-
-    return () => {
-      isMounted = false;
-    };
-  }, [user?.uid]);
-
-  const handleClearHistory = async () => {
+  const handleClearSearchHistory = async () => {
     if (!user?.uid) return;
     try {
       await clearSearchHistory(user.uid);
-      setSearchHistory([]);
+      dispatch(clearSearchHistoryState());
       showToast("AI search history cleared.", "info");
     } catch {
       showToast("Failed to clear search history.", "error");
     }
+  };
+
+  const handleClearWatchHistory = async () => {
+    if (!user?.uid) return;
+    try {
+      await clearWatchHistory(user.uid);
+      dispatch(clearWatchHistoryState());
+      showToast("Viewing history cleared.", "info");
+    } catch {
+      showToast("Failed to clear viewing history.", "error");
+    }
+  };
+
+  const handleRemoveWatchHistoryItem = async (e, movie) => {
+    e.stopPropagation();
+    if (!user?.uid || !movie?.id) return;
+    try {
+      await removeFromWatchHistory(user.uid, movie.id);
+      dispatch(removeFromWatchHistoryState(movie.id));
+      showToast(`Removed "${movie.title}" from viewing history`, "info");
+    } catch {
+      showToast("Failed to remove history entry.", "error");
+    }
+  };
+
+  const handleRerunSearch = (queryText) => {
+    if (!queryText) return;
+    dispatch(setPendingPrompt(queryText));
+    dispatch(setGptSearchView(true));
+    navigate("/browse");
   };
 
   const handleSignOut = async () => {
@@ -89,6 +154,19 @@ const Profile = () => {
       showToast("Error signing out.", "error");
     }
   };
+
+  const handleCardKeyDown = (e, movieId) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      dispatch(setSelectedMovieId(movieId));
+    }
+  };
+
+  const memberSinceYear = profileCreatedAt
+    ? new Date(profileCreatedAt).getFullYear()
+    : user?.createdAt
+    ? new Date(user.createdAt).getFullYear()
+    : new Date().getFullYear();
 
   return (
     <div className="min-h-screen bg-neutral-950 text-white pb-24 selection:bg-red-600">
@@ -101,6 +179,9 @@ const Profile = () => {
           <img
             src={user?.photoURL || USER_AVATAR}
             alt="Profile Avatar"
+            onError={(e) => {
+              e.currentTarget.src = USER_AVATAR;
+            }}
             className="w-24 h-24 sm:w-28 sm:h-28 rounded-2xl border-2 border-red-600 shadow-xl object-cover"
           />
 
@@ -116,12 +197,13 @@ const Profile = () => {
               </span>
               <span className="flex items-center gap-1.5">
                 <Calendar className="w-4 h-4 text-gray-400" />
-                <span>Member since {new Date().getFullYear()}</span>
+                <span>Member since {memberSinceYear}</span>
               </span>
             </div>
           </div>
 
           <button
+            type="button"
             onClick={handleSignOut}
             className="px-4 py-2 bg-neutral-800 hover:bg-red-700/80 border border-neutral-700 hover:border-red-600 text-sm font-semibold rounded-lg transition flex items-center gap-2 shadow"
           >
@@ -173,8 +255,197 @@ const Profile = () => {
           </div>
         </div>
 
+        {/* Discovery Preferences Management */}
+        <section
+          aria-labelledby="discovery-prefs-heading"
+          className="bg-neutral-900/70 border border-neutral-800 p-6 rounded-2xl shadow-xl space-y-6"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b border-neutral-800">
+            <div>
+              <h2
+                id="discovery-prefs-heading"
+                className="text-xl font-bold flex items-center gap-2 text-white"
+              >
+                <SlidersHorizontal className="w-5 h-5 text-purple-400" />
+                <span>Movie Discovery Preferences</span>
+              </h2>
+              <p className="text-xs text-gray-400 mt-1">
+                Customize your default genres, moods, and AI personalization behavior.
+              </p>
+            </div>
+
+            <button
+              type="button"
+              disabled={isSavingPrefs}
+              onClick={handleSavePreferences}
+              className="px-5 py-2.5 bg-red-600 hover:bg-red-700 disabled:opacity-60 text-white text-sm font-semibold rounded-lg transition flex items-center justify-center gap-2 shadow-lg self-start sm:self-auto"
+            >
+              <Save className="w-4 h-4" />
+              <span>{isSavingPrefs ? "Saving..." : "Save Preferences"}</span>
+            </button>
+          </div>
+
+          {!isPreferencesLoaded && user?.uid ? (
+            <div className="space-y-4 animate-pulse">
+              <div className="h-8 bg-neutral-800 rounded-lg w-1/2" />
+              <div className="h-20 bg-neutral-800 rounded-lg w-full" />
+            </div>
+          ) : (
+            <div className="space-y-6">
+              {/* Favorite Genres */}
+              <div>
+                <span className="block text-xs font-semibold uppercase tracking-wider text-gray-400 mb-2.5">
+                  Favorite Genres
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {DISCOVERY_GENRE_OPTIONS.map((genre) => {
+                    const selected = (draftPrefs.favoriteGenres || []).includes(
+                      genre
+                    );
+                    return (
+                      <button
+                        key={genre}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() => toggleArrayPref("favoriteGenres", genre)}
+                        className={`px-3 py-1.5 rounded-full text-xs font-medium border transition flex items-center gap-1.5 ${
+                          selected
+                            ? "bg-red-600/90 border-red-400 text-white"
+                            : "bg-neutral-800 border-neutral-700 text-gray-300 hover:border-gray-500"
+                        }`}
+                      >
+                        {selected && <Check className="w-3 h-3" />}
+                        <span>{genre}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Preferred Moods */}
+              <div>
+                <span className="block text-xs font-semibold uppercase tracking-wider text-gray-400 mb-2.5">
+                  Preferred Moods
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {MOOD_PILLS.map((pill) => {
+                    const selected = (draftPrefs.preferredMoods || []).includes(
+                      pill.label
+                    );
+                    return (
+                      <button
+                        key={pill.id}
+                        type="button"
+                        aria-pressed={selected}
+                        onClick={() =>
+                          toggleArrayPref("preferredMoods", pill.label)
+                        }
+                        className={`px-3 py-1.5 rounded-full text-xs font-medium border transition flex items-center gap-1.5 ${
+                          selected
+                            ? "bg-purple-600 border-purple-400 text-white"
+                            : "bg-neutral-800 border-neutral-700 text-gray-300 hover:border-gray-500"
+                        }`}
+                      >
+                        <span>{pill.emoji}</span>
+                        <span>{pill.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Era, Runtime, Language & Personalization Toggle */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 text-xs">
+                <div>
+                  <label
+                    htmlFor="pref-decade"
+                    className="block text-gray-400 font-semibold mb-1.5"
+                  >
+                    Preferred Era
+                  </label>
+                  <select
+                    id="pref-decade"
+                    value={draftPrefs.preferredDecade || "all"}
+                    onChange={(e) =>
+                      updatePrefField("preferredDecade", e.target.value)
+                    }
+                    className="w-full bg-neutral-800 border border-neutral-700 rounded-lg p-2.5 text-white focus:outline-none focus:border-purple-500"
+                  >
+                    <option value="all">Any Era</option>
+                    <option value="2020s">2020s</option>
+                    <option value="2010s">2010s</option>
+                    <option value="2000s">2000s</option>
+                    <option value="1990s">1990s</option>
+                    <option value="1980s">1980s</option>
+                    <option value="classic">Pre-1980 Classics</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="pref-runtime"
+                    className="block text-gray-400 font-semibold mb-1.5"
+                  >
+                    Preferred Runtime
+                  </label>
+                  <select
+                    id="pref-runtime"
+                    value={draftPrefs.preferredRuntime || "all"}
+                    onChange={(e) =>
+                      updatePrefField("preferredRuntime", e.target.value)
+                    }
+                    className="w-full bg-neutral-800 border border-neutral-700 rounded-lg p-2.5 text-white focus:outline-none focus:border-purple-500"
+                  >
+                    <option value="all">Any Duration</option>
+                    <option value="short">Under 90 mins</option>
+                    <option value="standard">90 - 120 mins</option>
+                    <option value="epic">150+ mins</option>
+                  </select>
+                </div>
+
+                <div>
+                  <label
+                    htmlFor="pref-lang"
+                    className="block text-gray-400 font-semibold mb-1.5"
+                  >
+                    AI Language
+                  </label>
+                  <select
+                    id="pref-lang"
+                    value={draftPrefs.lang || "en"}
+                    onChange={(e) => updatePrefField("lang", e.target.value)}
+                    className="w-full bg-neutral-800 border border-neutral-700 rounded-lg p-2.5 text-white focus:outline-none focus:border-purple-500"
+                  >
+                    {SUPPORTED_LANGUAGES.map((l) => (
+                      <option key={l.identifier} value={l.identifier}>
+                        {l.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-col justify-end">
+                  <label className="flex items-center gap-2 p-2.5 bg-neutral-800 border border-neutral-700 rounded-lg cursor-pointer hover:border-purple-500 transition select-none">
+                    <input
+                      type="checkbox"
+                      checked={Boolean(draftPrefs.usePersonalization)}
+                      onChange={(e) =>
+                        updatePrefField("usePersonalization", e.target.checked)
+                      }
+                      className="rounded text-purple-600 focus:ring-purple-500 w-4 h-4 bg-neutral-900 border-neutral-600"
+                    />
+                    <span className="text-gray-200 font-semibold">
+                      Personalize AI Search
+                    </span>
+                  </label>
+                </div>
+              </div>
+            </div>
+          )}
+        </section>
+
         {/* Favorite Movies Section */}
-        <div className="bg-neutral-900/60 border border-neutral-800/80 p-6 rounded-2xl shadow-xl space-y-4">
+        <section className="bg-neutral-900/60 border border-neutral-800/80 p-6 rounded-2xl shadow-xl space-y-4">
           <h2 className="text-xl font-bold flex items-center gap-2">
             <Heart className="w-5 h-5 text-red-500 fill-red-500" />
             <span>Favorite Movies</span>
@@ -188,8 +459,12 @@ const Profile = () => {
               {favorites.map((movie) => (
                 <div
                   key={movie.id}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => dispatch(setSelectedMovieId(movie.id))}
-                  className="w-32 sm:w-36 shrink-0 cursor-pointer rounded-lg overflow-hidden bg-neutral-800 border border-neutral-700 hover:border-red-600 transition transform hover:scale-105"
+                  onKeyDown={(e) => handleCardKeyDown(e, movie.id)}
+                  aria-label={`Open ${movie.title}`}
+                  className="w-32 sm:w-36 shrink-0 cursor-pointer rounded-lg overflow-hidden bg-neutral-800 border border-neutral-700 hover:border-red-600 focus:outline-none focus:ring-2 focus:ring-red-600 transition transform hover:scale-105"
                 >
                   {movie.poster_path ? (
                     <img
@@ -218,23 +493,56 @@ const Profile = () => {
               You haven&apos;t added any favorites yet. Open any movie and click the heart icon.
             </p>
           )}
-        </div>
+        </section>
 
         {/* Recently Viewed Movies */}
-        <div className="bg-neutral-900/60 border border-neutral-800/80 p-6 rounded-2xl shadow-xl space-y-4">
-          <h2 className="text-xl font-bold flex items-center gap-2">
-            <Film className="w-5 h-5 text-cyan-400" />
-            <span>Recently Viewed</span>
-          </h2>
+        <section className="bg-neutral-900/60 border border-neutral-800/80 p-6 rounded-2xl shadow-xl space-y-4">
+          <div className="flex items-center justify-between">
+            <h2 className="text-xl font-bold flex items-center gap-2">
+              <Film className="w-5 h-5 text-cyan-400" />
+              <span>Recently Viewed</span>
+            </h2>
+            {watchHistory?.length > 0 && (
+              <button
+                type="button"
+                onClick={handleClearWatchHistory}
+                className="text-xs text-gray-400 hover:text-red-400 flex items-center gap-1 transition"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Clear History</span>
+              </button>
+            )}
+          </div>
 
-          {watchHistory?.length > 0 ? (
+          {!isHistoryLoaded && user?.uid ? (
+            <div className="flex gap-4 overflow-hidden py-2">
+              {[1, 2, 3, 4].map((i) => (
+                <div
+                  key={i}
+                  className="w-32 sm:w-36 h-48 bg-neutral-800 rounded-lg animate-pulse shrink-0"
+                />
+              ))}
+            </div>
+          ) : watchHistory?.length > 0 ? (
             <div className="flex gap-4 overflow-x-scroll scrollbar-hide py-2">
               {watchHistory.map((movie) => (
                 <div
                   key={movie.id}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => dispatch(setSelectedMovieId(movie.id))}
-                  className="w-32 sm:w-36 shrink-0 cursor-pointer rounded-lg overflow-hidden bg-neutral-800 border border-neutral-700 hover:border-cyan-500 transition transform hover:scale-105"
+                  onKeyDown={(e) => handleCardKeyDown(e, movie.id)}
+                  aria-label={`Open ${movie.title}`}
+                  className="group relative w-32 sm:w-36 shrink-0 cursor-pointer rounded-lg overflow-hidden bg-neutral-800 border border-neutral-700 hover:border-cyan-500 focus:outline-none focus:ring-2 focus:ring-cyan-500 transition transform hover:scale-105"
                 >
+                  <button
+                    type="button"
+                    onClick={(e) => handleRemoveWatchHistoryItem(e, movie)}
+                    aria-label={`Remove ${movie.title} from viewing history`}
+                    className="absolute top-1.5 right-1.5 z-20 p-1 bg-black/80 hover:bg-red-600 text-gray-300 hover:text-white rounded-full opacity-100 md:opacity-0 md:group-hover:opacity-100 focus:opacity-100 transition"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
                   {movie.poster_path ? (
                     <img
                       src={`${IMG_CDN}${movie.poster_path}`}
@@ -259,10 +567,10 @@ const Profile = () => {
               No recent watch history yet. Start exploring titles!
             </p>
           )}
-        </div>
+        </section>
 
         {/* AI Search History */}
-        <div className="bg-neutral-900/60 border border-neutral-800/80 p-6 rounded-2xl shadow-xl space-y-4">
+        <section className="bg-neutral-900/60 border border-neutral-800/80 p-6 rounded-2xl shadow-xl space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-xl font-bold flex items-center gap-2 text-purple-400">
               <Sparkles className="w-5 h-5" />
@@ -270,7 +578,8 @@ const Profile = () => {
             </h2>
             {searchHistory?.length > 0 && (
               <button
-                onClick={handleClearHistory}
+                type="button"
+                onClick={handleClearSearchHistory}
                 className="text-xs text-gray-400 hover:text-red-400 flex items-center gap-1 transition"
               >
                 <Trash2 className="w-3.5 h-3.5" />
@@ -284,7 +593,7 @@ const Profile = () => {
               {searchHistory.map((item) => (
                 <div
                   key={item.id}
-                  className="p-3 bg-neutral-900 rounded-lg border border-neutral-800 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  className="p-3 bg-neutral-900 rounded-lg border border-neutral-800 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
                 >
                   <div>
                     <p className="font-semibold text-sm text-gray-200">
@@ -296,6 +605,14 @@ const Profile = () => {
                       </p>
                     )}
                   </div>
+                  <button
+                    type="button"
+                    onClick={() => handleRerunSearch(item.query)}
+                    className="self-start sm:self-auto px-3 py-1.5 bg-purple-950/70 hover:bg-purple-800/80 border border-purple-500/40 text-purple-200 text-xs font-semibold rounded-lg transition flex items-center gap-1.5 shrink-0"
+                  >
+                    <Search className="w-3 h-3" />
+                    <span>Re-run</span>
+                  </button>
                 </div>
               ))}
             </div>
@@ -304,7 +621,7 @@ const Profile = () => {
               No search history yet. Ask Gemini for movie recommendations in AI Search!
             </p>
           )}
-        </div>
+        </section>
       </div>
     </div>
   );

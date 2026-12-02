@@ -3,7 +3,6 @@ import dotenv from "dotenv";
 dotenv.config();
 
 const requiredServerEnv = ["GEMINI_API_KEY"];
-const optionalServerEnv = ["TMDB_API_KEY", "PORT", "FIREBASE_PROJECT_ID"];
 
 export function validateServerEnv() {
   const missing = requiredServerEnv.filter((key) => !process.env[key]);

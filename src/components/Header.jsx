@@ -2,10 +2,10 @@ import React from "react";
 import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useDispatch, useSelector } from "react-redux";
 import { LOGO, SUPPORTED_LANGUAGES, USER_AVATAR } from "../utils/constants";
-import { toggleGptSearchView } from "../utils/gptSlice";
+import { setGptSearchView, toggleGptSearchView } from "../utils/gptSlice";
 import { changeLanguage } from "../utils/configslice";
 import { useAuth } from "../context/AuthContext";
-import { Sparkles, User, Bookmark, Home } from "lucide-react";
+import { Sparkles, Bookmark, Home } from "lucide-react";
 
 const Header = () => {
   const dispatch = useDispatch();
@@ -13,6 +13,7 @@ const Header = () => {
   const location = useLocation();
   const { user, signOutUser } = useAuth();
   const showGptSearch = useSelector((store) => store.gpt?.showGptSearch);
+  const currentLang = useSelector((store) => store.config?.lang) || "en";
 
   const handleSignOut = async () => {
     try {
@@ -23,12 +24,16 @@ const Header = () => {
     }
   };
 
+  const handleHomeClick = () => {
+    if (showGptSearch) {
+      dispatch(setGptSearchView(false));
+    }
+  };
+
   const handleGptSearchClick = () => {
     if (location.pathname !== "/browse") {
       navigate("/browse");
-      if (!showGptSearch) {
-        dispatch(toggleGptSearchView());
-      }
+      dispatch(setGptSearchView(true));
     } else {
       dispatch(toggleGptSearchView());
     }
@@ -40,22 +45,26 @@ const Header = () => {
 
   return (
     <header className="absolute top-0 left-0 w-full px-4 sm:px-8 md:px-12 py-3 bg-gradient-to-b from-black/95 via-black/50 to-transparent z-40 flex flex-col md:flex-row justify-between items-center gap-3">
-      <div className="flex items-center gap-6">
-        <Link to={user ? "/browse" : "/"}>
+      <div className="flex items-center justify-between w-full md:w-auto gap-4 sm:gap-6">
+        <Link to={user ? "/browse" : "/"} onClick={handleHomeClick}>
           <img
-            className="w-32 sm:w-40 cursor-pointer object-contain"
+            className="w-28 sm:w-40 cursor-pointer object-contain"
             src={LOGO}
             alt="Netflix Logo"
           />
         </Link>
 
         {user && (
-          <nav className="flex items-center gap-4 sm:gap-6 text-sm font-medium text-gray-300">
+          <nav
+            aria-label="Main navigation"
+            className="flex items-center gap-3 sm:gap-6 text-xs sm:text-sm font-medium text-gray-300"
+          >
             <Link
               to="/browse"
-              className={`hover:text-white transition flex items-center gap-1.5 ${
+              onClick={handleHomeClick}
+              className={`hover:text-white transition flex items-center gap-1.5 py-1 ${
                 location.pathname === "/browse" && !showGptSearch
-                  ? "text-white font-bold"
+                  ? "text-white font-bold border-b-2 border-red-600"
                   : ""
               }`}
             >
@@ -65,8 +74,10 @@ const Header = () => {
 
             <Link
               to="/my-list"
-              className={`hover:text-white transition flex items-center gap-1.5 ${
-                location.pathname === "/my-list" ? "text-white font-bold" : ""
+              className={`hover:text-white transition flex items-center gap-1.5 py-1 ${
+                location.pathname === "/my-list"
+                  ? "text-white font-bold border-b-2 border-red-600"
+                  : ""
               }`}
             >
               <Bookmark className="w-4 h-4 hidden sm:inline" />
@@ -77,9 +88,11 @@ const Header = () => {
       </div>
 
       {user && (
-        <div className="flex items-center gap-3">
+        <div className="flex items-center justify-end w-full md:w-auto gap-2 sm:gap-3 flex-wrap">
           {showGptSearch && (
             <select
+              aria-label="Select AI discovery language"
+              value={currentLang}
               className="p-1.5 sm:p-2 bg-neutral-900 border border-neutral-700 text-white rounded-lg text-xs sm:text-sm focus:outline-none cursor-pointer"
               onChange={handleLanguageChange}
             >
@@ -92,6 +105,7 @@ const Header = () => {
           )}
 
           <button
+            type="button"
             onClick={handleGptSearchClick}
             className={`px-3 sm:px-4 py-1.5 sm:py-2 rounded-lg text-xs sm:text-sm font-semibold transition flex items-center gap-1.5 shadow-md ${
               showGptSearch
@@ -105,7 +119,12 @@ const Header = () => {
 
           <Link
             to="/profile"
-            className="flex items-center gap-2 hover:opacity-85 transition group p-1"
+            aria-label="User Profile"
+            className={`flex items-center gap-2 hover:opacity-85 transition group p-0.5 rounded-md ${
+              location.pathname === "/profile"
+                ? "ring-2 ring-red-600"
+                : ""
+            }`}
             title="User Profile"
           >
             <img
@@ -119,6 +138,7 @@ const Header = () => {
           </Link>
 
           <button
+            type="button"
             onClick={handleSignOut}
             className="text-xs sm:text-sm font-medium text-gray-400 hover:text-white px-2 py-1 transition"
           >

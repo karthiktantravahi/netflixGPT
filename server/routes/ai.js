@@ -24,9 +24,11 @@ async function verifyAndFetchTmdbMovie(rec, tmdbKey) {
       backdrop_path: null,
       vote_average: 0,
       aiReason: rec.reason,
+      aiYear: rec.year || "",
       moodTags: rec.moodTags || [],
       matchExplanation: rec.matchExplanation || rec.reason,
       genre: rec.genre || "Cinema",
+      isVerified: false,
     };
   }
 
@@ -37,7 +39,7 @@ async function verifyAndFetchTmdbMovie(rec, tmdbKey) {
       url += `&primary_release_year=${rec.year}`;
     }
 
-    let response = await fetch(url, {
+    const response = await fetch(url, {
       method: "GET",
       headers: {
         accept: "application/json",
@@ -45,7 +47,7 @@ async function verifyAndFetchTmdbMovie(rec, tmdbKey) {
       },
     });
 
-    let data = response.ok ? await response.json() : null;
+    const data = response.ok ? await response.json() : null;
     let movie = data?.results?.[0];
 
     // Fallback: If year-specific search had no results, search without year constraint
@@ -75,6 +77,7 @@ async function verifyAndFetchTmdbMovie(rec, tmdbKey) {
         vote_average: movie.vote_average || 0,
         genre_ids: movie.genre_ids || [],
         aiReason: rec.reason,
+        aiYear: rec.year || "",
         moodTags: rec.moodTags || [],
         matchExplanation: rec.matchExplanation || rec.reason,
         genre: rec.genre || "Cinema",
@@ -82,7 +85,6 @@ async function verifyAndFetchTmdbMovie(rec, tmdbKey) {
       };
     }
 
-    // Unverified fallback
     return {
       id: null,
       title: rec.title,
@@ -92,6 +94,7 @@ async function verifyAndFetchTmdbMovie(rec, tmdbKey) {
       backdrop_path: null,
       vote_average: 0,
       aiReason: rec.reason,
+      aiYear: rec.year || "",
       moodTags: rec.moodTags || [],
       matchExplanation: rec.matchExplanation || rec.reason,
       genre: rec.genre || "Cinema",
@@ -104,6 +107,7 @@ async function verifyAndFetchTmdbMovie(rec, tmdbKey) {
       title: rec.title,
       overview: rec.reason,
       aiReason: rec.reason,
+      aiYear: rec.year || "",
       moodTags: rec.moodTags || [],
       matchExplanation: rec.matchExplanation || rec.reason,
       genre: rec.genre || "Cinema",
@@ -137,8 +141,102 @@ export function validateRecommendations(rawArray) {
 }
 
 /**
+ * Builds a structured, personalized prompt combining query, moods, filters,
+ * refinement directives, and saved user taste context.
+ */
+export function buildDiscoveryPrompt({
+  query = "",
+  moods = [],
+  filters = {},
+  userContext = null,
+  refinement = "",
+  language = "en",
+}) {
+  const promptParts = [];
+  promptParts.push("Act as a world-class cinema curation engine and film critic.");
+
+  if (query && query.trim().length > 0) {
+    promptParts.push(`User's Core Request: "${query.trim()}".`);
+  }
+
+  if (Array.isArray(moods) && moods.length > 0) {
+    promptParts.push(`Target Moods/Atmosphere: ${moods.join(", ")}.`);
+  }
+
+  if (refinement && typeof refinement === "string" && refinement.trim().length > 0) {
+    promptParts.push(`Refinement Directive: Adjust selections specifically for: "${refinement.trim()}".`);
+  }
+
+  // Personalization context derived from user's saved profile & history
+  if (userContext && typeof userContext === "object") {
+    if (Array.isArray(userContext.favoriteGenres) && userContext.favoriteGenres.length > 0) {
+      promptParts.push(
+        `User's Favorite Genres (prioritize subtly when fitting): ${userContext.favoriteGenres.join(", ")}.`
+      );
+    }
+    if (Array.isArray(userContext.preferredMoods) && userContext.preferredMoods.length > 0) {
+      promptParts.push(
+        `User's Usual Preferred Moods: ${userContext.preferredMoods.join(", ")}.`
+      );
+    }
+    if (Array.isArray(userContext.likedTitles) && userContext.likedTitles.length > 0) {
+      promptParts.push(
+        `Movies the user already loves (use as a taste signal, do NOT recommend these exact movies again): ${userContext.likedTitles
+          .slice(0, 8)
+          .join(", ")}.`
+      );
+    }
+  }
+
+  if (filters.plotTwist) {
+    promptParts.push(
+      "Requirement: Must feature an unforgettable, clever plot twist or unexpected climax."
+    );
+  }
+
+  if (filters.decade && filters.decade !== "all") {
+    promptParts.push(`Decade / Era Preference: ${filters.decade}.`);
+  }
+
+  if (filters.runtime && filters.runtime !== "all") {
+    promptParts.push(`Runtime Preference: ${filters.runtime}.`);
+  }
+
+  const excluded = Array.from(
+    new Set([
+      ...(Array.isArray(filters.excludeGenres) ? filters.excludeGenres : []),
+      ...(Array.isArray(userContext?.excludeGenres) ? userContext.excludeGenres : []),
+    ])
+  );
+  if (excluded.length > 0) {
+    promptParts.push(
+      `Do NOT recommend movies belonging to these genres: ${excluded.join(", ")}.`
+    );
+  }
+
+  promptParts.push(`Preferred response language: ${language}.`);
+  promptParts.push(`
+Strict Instructions:
+Recommend 5 to 6 distinct, exceptional movies matching this exact combination.
+Output your response strictly as a JSON array of objects with this schema:
+[
+  {
+    "title": "Exact Movie Title",
+    "year": "Release Year (YYYY)",
+    "genre": "Primary Genre",
+    "reason": "1-2 sentence compelling editorial synopsis highlighting what makes the film memorable",
+    "moodTags": ["MoodTag1", "MoodTag2", "MoodTag3"],
+    "matchExplanation": "1 specific sentence explaining why this matches the user's request, moods, and personal taste"
+  }
+]
+Do not wrap in backticks or markdown if possible. Return ONLY a valid JSON array.`);
+
+  return promptParts.join("\n");
+}
+
+/**
  * POST /api/ai/search
- * Enhanced with mood tags, genre constraints, plot twists, decade preferences & structured schema.
+ * Enhanced with user preferences, taste signals, refinement directives & structured schema.
  */
 router.post("/search", verifyFirebaseToken, async (req, res) => {
   try {
@@ -146,17 +244,23 @@ router.post("/search", verifyFirebaseToken, async (req, res) => {
       query = "",
       moods = [],
       filters = {},
+      userContext = null,
+      refinement = "",
       language = "en",
-    } = req.body;
+    } = req.body || {};
 
-    // Validate that at least a query or moods were supplied
     const hasQuery = typeof query === "string" && query.trim().length >= 2;
     const hasMoods = Array.isArray(moods) && moods.length > 0;
+    const hasUserContext =
+      userContext &&
+      ((Array.isArray(userContext.favoriteGenres) && userContext.favoriteGenres.length > 0) ||
+        (Array.isArray(userContext.preferredMoods) && userContext.preferredMoods.length > 0) ||
+        (Array.isArray(userContext.likedTitles) && userContext.likedTitles.length > 0));
 
-    if (!hasQuery && !hasMoods) {
+    if (!hasQuery && !hasMoods && !hasUserContext) {
       return res.status(400).json({
         error: "Validation Error",
-        message: "Please enter a search prompt or select at least one mood.",
+        message: "Please enter a search prompt, select a mood, or configure profile preferences.",
       });
     }
 
@@ -169,52 +273,14 @@ router.post("/search", verifyFirebaseToken, async (req, res) => {
       });
     }
 
-    // Build rich, context-aware prompt
-    const promptParts = [];
-    promptParts.push("Act as a world-class cinema curation engine and film critic.");
-
-    if (hasQuery) {
-      promptParts.push(`User's Core Request: "${query.trim()}".`);
-    }
-
-    if (hasMoods) {
-      promptParts.push(`Target Moods/Atmosphere: ${moods.join(", ")}.`);
-    }
-
-    if (filters.plotTwist) {
-      promptParts.push("Requirement: Must feature an unforgettable, clever plot twist or unexpected climax.");
-    }
-
-    if (filters.decade && filters.decade !== "all") {
-      promptParts.push(`Decade / Era Preference: ${filters.decade}.`);
-    }
-
-    if (filters.runtime && filters.runtime !== "all") {
-      promptParts.push(`Runtime Preference: ${filters.runtime}.`);
-    }
-
-    if (filters.excludeGenres && filters.excludeGenres.length > 0) {
-      promptParts.push(`Do NOT recommend movies belonging to these genres: ${filters.excludeGenres.join(", ")}.`);
-    }
-
-    promptParts.push(`Preferred response language: ${language}.`);
-    promptParts.push(`
-Strict Instructions:
-Recommend 5 to 6 distinct, exceptional movies matching this exact combination.
-Output your response strictly as a JSON array of objects with this schema:
-[
-  {
-    "title": "Exact Movie Title",
-    "year": "Release Year (YYYY)",
-    "genre": "Primary Genre",
-    "reason": "1-2 sentence compelling reason highlighting why this fits the user's vibe",
-    "moodTags": ["MoodTag1", "MoodTag2", "MoodTag3"],
-    "matchExplanation": "1 sentence explaining why this matches their specific prompt and filters"
-  }
-]
-Do not wrap in backticks or markdown if possible. Return ONLY valid JSON array.`);
-
-    const fullPrompt = promptParts.join("\n");
+    const fullPrompt = buildDiscoveryPrompt({
+      query,
+      moods,
+      filters,
+      userContext,
+      refinement,
+      language,
+    });
 
     const model = genAI.getGenerativeModel({
       model: "gemini-2.0-flash",
@@ -232,15 +298,13 @@ Do not wrap in backticks or markdown if possible. Return ONLY valid JSON array.`
     try {
       rawRecommendations = JSON.parse(text);
     } catch {
-      // Fallback regex / markdown stripping
       const cleaned = text.replace(/```json/g, "").replace(/```/g, "").trim();
       try {
         rawRecommendations = JSON.parse(cleaned);
       } catch {
-        // Last-resort line extraction
         const lines = cleaned.split(/[\n,]+/).filter(Boolean).slice(0, 5);
         rawRecommendations = lines.map((name) => ({
-          title: name.replace(/^\d+[\.\)]\s*/, "").replace(/[*_"]/g, "").trim(),
+          title: name.replace(/^\d+[.)]\s*/, "").replace(/[*_"]/g, "").trim(),
           reason: "Recommended based on your discovery query",
           moodTags: moods.length > 0 ? moods : ["Cinema"],
         }));
@@ -250,19 +314,19 @@ Do not wrap in backticks or markdown if possible. Return ONLY valid JSON array.`
     const validatedRecs = validateRecommendations(rawRecommendations);
     const movienames = validatedRecs.map((r) => r.title);
 
-    // Verify each title against TMDB
     const tmdbKey = process.env.TMDB_API_KEY || process.env.VITE_TMDB_KEY;
     const verifiedPromises = validatedRecs.map((rec) => verifyAndFetchTmdbMovie(rec, tmdbKey));
     const recommendations = await Promise.all(verifiedPromises);
 
-    // Group for legacy MovieList format compatibility
     const movieResults = recommendations.map((m) => (m.id ? [m] : []));
 
     return res.status(200).json({
       success: true,
-      query: query.trim(),
+      query: typeof query === "string" ? query.trim() : "",
       moods,
       filters,
+      refinement,
+      personalized: Boolean(hasUserContext),
       movienames,
       recommendations,
       movieResults,

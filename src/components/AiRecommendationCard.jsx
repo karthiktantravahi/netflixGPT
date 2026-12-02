@@ -18,6 +18,7 @@ import {
   Sparkles,
   Calendar,
   Film,
+  Compass,
 } from "lucide-react";
 
 const BACKDROP_CDN = "https://image.tmdb.org/t/p/w780";
@@ -29,12 +30,26 @@ const AiRecommendationCard = ({ movie }) => {
   const { showToast } = useToast();
 
   const movieId = movie.id;
-  const isInWatchlist = movieId && watchlist?.some((m) => m.id === movieId);
-  const isFavorite = movieId && favorites?.some((m) => m.id === movieId);
+  const isInWatchlist =
+    Boolean(movieId) && watchlist?.some((m) => String(m.id) === String(movieId));
+  const isFavorite =
+    Boolean(movieId) && favorites?.some((m) => String(m.id) === String(movieId));
 
   const handleOpenDetails = () => {
     if (movieId) {
       dispatch(setSelectedMovieId(movieId));
+    } else {
+      showToast(
+        `"${movie.title}" could not be matched to a verified TMDB entry.`,
+        "info"
+      );
+    }
+  };
+
+  const handleCardKeyDown = (e) => {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      handleOpenDetails();
     }
   };
 
@@ -76,10 +91,20 @@ const AiRecommendationCard = ({ movie }) => {
     ? new Date(movie.release_date).getFullYear()
     : movie.aiYear || null;
 
+  const reasonText = movie.aiReason || movie.reason;
+  const matchText =
+    movie.matchExplanation && movie.matchExplanation !== reasonText
+      ? movie.matchExplanation
+      : null;
+
   return (
     <div
+      role="button"
+      tabIndex={0}
       onClick={handleOpenDetails}
-      className="group relative bg-neutral-900/90 border border-neutral-800 hover:border-purple-500/70 rounded-2xl overflow-hidden shadow-2xl transition duration-300 flex flex-col justify-between cursor-pointer transform hover:-translate-y-1.5"
+      onKeyDown={handleCardKeyDown}
+      aria-label={`Inspect ${movie.title}`}
+      className="group relative bg-neutral-900/90 border border-neutral-800 hover:border-purple-500/70 focus:outline-none focus:ring-2 focus:ring-purple-500 rounded-2xl overflow-hidden shadow-2xl transition duration-300 flex flex-col justify-between cursor-pointer transform hover:-translate-y-1.5"
     >
       {/* Top Banner Image (Backdrop or Poster) */}
       <div className="relative aspect-video w-full bg-neutral-950 overflow-hidden">
@@ -97,24 +122,25 @@ const AiRecommendationCard = ({ movie }) => {
         ) : (
           <div className="w-full h-full flex flex-col items-center justify-center p-4 bg-neutral-900 text-gray-400">
             <Film className="w-8 h-8 text-neutral-700 mb-1" />
-            <span className="text-xs font-semibold">{movie.title}</span>
+            <span className="text-xs font-semibold text-center">{movie.title}</span>
           </div>
         )}
 
         <div className="absolute inset-0 bg-gradient-to-t from-neutral-900 via-neutral-900/30 to-transparent" />
 
         {/* Match Badge */}
-        <div className="absolute top-3 left-3 flex items-center gap-1 bg-purple-950/80 border border-purple-500/50 backdrop-blur-md px-2.5 py-1 rounded-full text-[11px] font-bold text-purple-200 shadow">
+        <div className="absolute top-3 left-3 flex items-center gap-1 bg-purple-950/85 border border-purple-500/50 backdrop-blur-md px-2.5 py-1 rounded-full text-[11px] font-bold text-purple-200 shadow">
           <Sparkles className="w-3 h-3 text-purple-300" />
-          <span>AI Curated</span>
+          <span>{movie.isVerified === false ? "AI Suggestion" : "AI Curated"}</span>
         </div>
 
         {/* Favorite & List quick buttons */}
         {movieId && (
           <div className="absolute top-3 right-3 flex items-center gap-1.5">
             <button
+              type="button"
               onClick={handleToggleFavorites}
-              aria-label="Toggle Favorite"
+              aria-label={isFavorite ? `Remove ${movie.title} from Favorites` : `Add ${movie.title} to Favorites`}
               className={`p-2 rounded-full backdrop-blur-md border transition ${
                 isFavorite
                   ? "bg-red-950/90 border-red-500 text-red-500"
@@ -126,8 +152,9 @@ const AiRecommendationCard = ({ movie }) => {
               />
             </button>
             <button
+              type="button"
               onClick={handleToggleWatchlist}
-              aria-label="Toggle Watchlist"
+              aria-label={isInWatchlist ? `Remove ${movie.title} from My List` : `Add ${movie.title} to My List`}
               className={`p-2 rounded-full backdrop-blur-md border transition ${
                 isInWatchlist
                   ? "bg-emerald-950/90 border-emerald-500 text-emerald-400"
@@ -176,11 +203,21 @@ const AiRecommendationCard = ({ movie }) => {
           </div>
 
           {/* AI Recommendation Reason */}
-          <div className="p-3 bg-purple-950/30 border border-purple-900/40 rounded-xl mb-3">
-            <p className="text-xs text-purple-200/90 leading-relaxed italic">
-              &ldquo;{movie.aiReason || movie.reason}&rdquo;
-            </p>
-          </div>
+          {reasonText && (
+            <div className="p-3 bg-purple-950/30 border border-purple-900/40 rounded-xl mb-2.5">
+              <p className="text-xs text-purple-200/90 leading-relaxed italic">
+                &ldquo;{reasonText}&rdquo;
+              </p>
+            </div>
+          )}
+
+          {/* Specific Match Explanation */}
+          {matchText && (
+            <div className="flex items-start gap-2 text-xs text-emerald-300/90 bg-emerald-950/25 border border-emerald-800/40 rounded-lg px-3 py-2 mb-3">
+              <Compass className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+              <span className="leading-snug">{matchText}</span>
+            </div>
+          )}
 
           {/* Mood Tags */}
           {movie.moodTags?.length > 0 && (
@@ -200,11 +237,15 @@ const AiRecommendationCard = ({ movie }) => {
         {/* Footer Action Button */}
         <div className="pt-2 border-t border-neutral-800/80">
           <button
-            onClick={handleOpenDetails}
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              handleOpenDetails();
+            }}
             className="w-full py-2 bg-neutral-800 hover:bg-neutral-700 text-white text-xs font-semibold rounded-lg transition flex items-center justify-center gap-1.5 shadow"
           >
             <Play className="w-3 h-3 fill-white" />
-            <span>Explore & Watch Trailer</span>
+            <span>{movieId ? "Explore & Watch Trailer" : "TMDB Details Unavailable"}</span>
           </button>
         </div>
       </div>
