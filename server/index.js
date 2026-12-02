@@ -48,16 +48,25 @@ app.use((req, res, next) => {
   next();
 });
 
-// Multi-origin CORS allowlist
-const allowedOrigins = getAllowedOrigins();
+// Multi-origin CORS allowlist (evaluated dynamically so production misconfiguration never falls back to localhost)
 app.use(
   cors({
     origin: (origin, callback) => {
       // Allow server-to-server / curl / health probe requests without an Origin header
-      if (!origin || allowedOrigins.includes(origin)) {
+      if (!origin) {
         return callback(null, true);
       }
-      const corsError = new Error("Origin not allowed by CORS policy.");
+
+      const allowedOrigins = getAllowedOrigins();
+      if (allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+
+      const message =
+        process.env.NODE_ENV === "production" && allowedOrigins.length === 0
+          ? "Origin not allowed by CORS policy: production CORS_ORIGINS is not configured."
+          : "Origin not allowed by CORS policy.";
+      const corsError = new Error(message);
       corsError.status = 403;
       return callback(corsError);
     },
@@ -80,14 +89,18 @@ app.get("/api/health", (_req, res) => {
   });
 });
 
-// Readiness check validating required runtime configuration without exposing secrets
+// Readiness check validating all required runtime configuration without exposing secrets
 app.get("/api/ready", (_req, res) => {
   const checks = getServerConfigStatus();
-  const isReady = checks.geminiConfigured;
+  const failedChecks = Object.entries(checks)
+    .filter(([, ok]) => !ok)
+    .map(([name]) => name);
+  const isReady = failedChecks.length === 0;
 
   return res.status(isReady ? 200 : 503).json({
     status: isReady ? "ready" : "not_ready",
     checks,
+    failedChecks,
     timestamp: new Date().toISOString(),
   });
 });

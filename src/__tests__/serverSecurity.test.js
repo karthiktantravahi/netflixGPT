@@ -38,28 +38,51 @@ function invokeApp(method, path, { headers = {}, body = null } = {}) {
   });
 }
 
+const TRACKED_ENV_KEYS = [
+  "NODE_ENV",
+  "GEMINI_API_KEY",
+  "VITE_GEMINI_KEY",
+  "TMDB_API_KEY",
+  "VITE_TMDB_KEY",
+  "FIREBASE_SERVICE_ACCOUNT_KEY",
+  "FIREBASE_PROJECT_ID",
+  "VITE_FIREBASE_PROJECT_ID",
+  "CORS_ORIGINS",
+  "CLIENT_URL",
+];
+
+function setValidBackendEnv() {
+  process.env.GEMINI_API_KEY = "dummy-gemini-key";
+  process.env.TMDB_API_KEY = "dummy-tmdb-key";
+  process.env.FIREBASE_SERVICE_ACCOUNT_KEY = '{"project_id":"demo-project"}';
+  process.env.FIREBASE_PROJECT_ID = "demo-project";
+}
+
 describe("Backend Security, Rate Limiting, CORS & Health Probes", () => {
-  const originalGeminiKey = process.env.GEMINI_API_KEY;
-  const originalCorsOrigins = process.env.CORS_ORIGINS;
+  let savedEnv = {};
 
   beforeEach(() => {
-    delete process.env.GEMINI_API_KEY;
+    savedEnv = {};
+    for (const key of TRACKED_ENV_KEYS) {
+      savedEnv[key] = process.env[key];
+      delete process.env[key];
+    }
   });
 
   afterEach(() => {
-    if (originalGeminiKey !== undefined) {
-      process.env.GEMINI_API_KEY = originalGeminiKey;
-    } else {
-      delete process.env.GEMINI_API_KEY;
-    }
-    if (originalCorsOrigins !== undefined) {
-      process.env.CORS_ORIGINS = originalCorsOrigins;
-    } else {
-      delete process.env.CORS_ORIGINS;
+    for (const key of TRACKED_ENV_KEYS) {
+      if (savedEnv[key] !== undefined) {
+        process.env[key] = savedEnv[key];
+      } else {
+        delete process.env[key];
+      }
     }
   });
 
-  it("GET /api/health returns liveness 200 with security headers and never exposes secrets", async () => {
+  it("GET /api/health returns liveness 200 independently of readiness configuration", async () => {
+    const readyRes = await invokeApp("GET", "/api/ready");
+    expect(readyRes.status).toBe(503);
+
     const res = await invokeApp("GET", "/api/health");
     expect(res.status).toBe(200);
     expect(res.json.status).toBe("ok");
@@ -69,25 +92,89 @@ describe("Backend Security, Rate Limiting, CORS & Health Probes", () => {
     expect(res.headers.get("x-powered-by")).toBeNull();
   });
 
-  it("GET /api/ready checks configuration without leaking secret values", async () => {
-    const unready = await invokeApp("GET", "/api/ready");
-    expect(unready.status).toBe(503);
-    expect(unready.json.status).toBe("not_ready");
-    expect(unready.json.checks.geminiConfigured).toBe(false);
+  it("GET /api/ready returns 200 only when all required dependencies are configured without leaking secrets", async () => {
+    setValidBackendEnv();
 
-    process.env.GEMINI_API_KEY = "dummy-test-key";
     const ready = await invokeApp("GET", "/api/ready");
     expect(ready.status).toBe(200);
     expect(ready.json.status).toBe("ready");
-    expect(ready.json.checks.geminiConfigured).toBe(true);
-    expect(JSON.stringify(ready.json)).not.toContain("dummy-test-key");
+    expect(ready.json.checks).toEqual({
+      geminiConfigured: true,
+      tmdbConfigured: true,
+      firebaseAdminConfigured: true,
+      firebaseProjectConfigured: true,
+    });
+    expect(ready.json.failedChecks).toEqual([]);
+    const serialized = JSON.stringify(ready.json);
+    expect(serialized).not.toContain("dummy-gemini-key");
+    expect(serialized).not.toContain("dummy-tmdb-key");
+    expect(serialized).not.toContain("demo-project");
   });
 
-  it("rejects disallowed CORS origins with 403", async () => {
-    const res = await invokeApp("GET", "/api/health", {
+  it.each([
+    ["GEMINI_API_KEY", "geminiConfigured"],
+    ["TMDB_API_KEY", "tmdbConfigured"],
+    ["FIREBASE_SERVICE_ACCOUNT_KEY", "firebaseAdminConfigured"],
+    ["FIREBASE_PROJECT_ID", "firebaseProjectConfigured"],
+  ])(
+    "GET /api/ready returns 503 and flags %s when missing",
+    async (envKey, expectedCheckKey) => {
+      setValidBackendEnv();
+      delete process.env[envKey];
+
+      const res = await invokeApp("GET", "/api/ready");
+      expect(res.status).toBe(503);
+      expect(res.json.status).toBe("not_ready");
+      expect(res.json.checks[expectedCheckKey]).toBe(false);
+      expect(res.json.failedChecks).toContain(expectedCheckKey);
+    }
+  );
+
+  it("POST /api/ai/search still rejects unauthenticated requests with 401 when backend configuration is valid", async () => {
+    setValidBackendEnv();
+
+    const res = await invokeApp("POST", "/api/ai/search", {
+      body: { query: "Inception" },
+    });
+    expect(res.status).toBe(401);
+    expect(res.json.error).toBe("Unauthorized");
+  });
+
+  it("CORS accepts localhost in development, rejects untrusted origins, and blocks missing CORS_ORIGINS in production", async () => {
+    const devRes = await invokeApp("GET", "/api/health", {
+      headers: { Origin: "http://localhost:3000" },
+    });
+    expect(devRes.status).toBe(200);
+    expect(devRes.headers.get("access-control-allow-origin")).toBe(
+      "http://localhost:3000"
+    );
+
+    const evilRes = await invokeApp("GET", "/api/health", {
       headers: { Origin: "https://evil-attacker.example.com" },
     });
-    expect(res.status).toBe(403);
+    expect(evilRes.status).toBe(403);
+
+    process.env.NODE_ENV = "production";
+    const prodMissingCors = await invokeApp("GET", "/api/health", {
+      headers: { Origin: "http://localhost:3000" },
+    });
+    expect(prodMissingCors.status).toBe(403);
+    expect(prodMissingCors.json.message).toMatch(/CORS_ORIGINS/i);
+
+    process.env.CORS_ORIGINS =
+      "https://app.example.com/, *, https://preview.example.com";
+    const prodAllowed = await invokeApp("GET", "/api/health", {
+      headers: { Origin: "https://app.example.com" },
+    });
+    expect(prodAllowed.status).toBe(200);
+    expect(prodAllowed.headers.get("access-control-allow-origin")).toBe(
+      "https://app.example.com"
+    );
+
+    const prodUntrusted = await invokeApp("GET", "/api/health", {
+      headers: { Origin: "https://untrusted.example.com" },
+    });
+    expect(prodUntrusted.status).toBe(403);
   });
 
   it("createRateLimiter enforces per-user limits, sets headers, and skips health checks", () => {
@@ -164,9 +251,17 @@ describe("Backend Security, Rate Limiting, CORS & Health Probes", () => {
     expect(valid.sanitized.query).toBe("Mind-bending sci-fi");
   });
 
-  it("getAllowedOrigins parses comma-separated origins cleanly", () => {
+  it("getAllowedOrigins parses comma-separated origins, ignores wildcards, and never falls back to localhost in production", () => {
+    expect(getAllowedOrigins()).toEqual([
+      "http://localhost:3000",
+      "http://127.0.0.1:3000",
+    ]);
+
+    process.env.NODE_ENV = "production";
+    expect(getAllowedOrigins()).toEqual([]);
+
     process.env.CORS_ORIGINS =
-      "https://netflix-gpt-53bb2.web.app, https://netflix-gpt-53bb2.firebaseapp.com";
+      "https://netflix-gpt-53bb2.web.app/, *, https://netflix-gpt-53bb2.firebaseapp.com";
     expect(getAllowedOrigins()).toEqual([
       "https://netflix-gpt-53bb2.web.app",
       "https://netflix-gpt-53bb2.firebaseapp.com",

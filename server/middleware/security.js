@@ -91,15 +91,20 @@ export function createRateLimiter({
 
 /**
  * Parses comma-separated allowed CORS origins from environment variables.
+ * Never falls back to localhost or wildcard origins in production.
  */
 export function getAllowedOrigins() {
-  const raw =
-    process.env.CORS_ORIGINS ||
-    process.env.CLIENT_URL ||
-    "http://localhost:3000,http://127.0.0.1:3000";
+  const raw = process.env.CORS_ORIGINS || process.env.CLIENT_URL;
+
+  if (!raw || !raw.trim()) {
+    if (process.env.NODE_ENV === "production") {
+      return [];
+    }
+    return ["http://localhost:3000", "http://127.0.0.1:3000"];
+  }
 
   return raw
     .split(",")
-    .map((origin) => origin.trim())
-    .filter(Boolean);
+    .map((origin) => origin.trim().replace(/\/+$/, ""))
+    .filter((origin) => Boolean(origin) && origin !== "*");
 }
